@@ -24,8 +24,30 @@ scripts/fetch-contracts.sh contracts-v1.1.0   # essayer une autre version avant 
 - Ce dépôt **fournit** `issuer.yaml` et **consomme** `token.yaml` (provisioning du portefeuille).
 - Changer un contrat = Pull Request sur `cartati-socle` + nouveau tag, puis mise à jour de `contracts.version`.
 
+## Environnement local (`infra/docker-compose.local.yml`)
+Lance uniquement les dépendances propres à l'équipe ; **suppose le socle démarré**
+(`cd ../cartati-socle/infra && docker compose up -d` : Eureka 8761, Kafka 9092, Redis 6379, Jaeger 4318).
+```bash
+cp .env.example .env                      # remplir DB_PASSWORD et SPRING_DATA_REDIS_PASSWORD
+cd infra && docker compose -f docker-compose.local.yml --env-file ../.env up -d --wait
+cd .. && set -a && . ./.env && set +a && mvn -pl <service> spring-boot:run
+```
+| Conteneur | Port hôte | Rôle |
+|---|---|---|
+| `postgres-issuer` | 127.0.0.1:15436 | Base de issuer-service (`cartati_issuer`) |
+
+Pas de stub : l'émetteur n'appelle aucune autre équipe en synchrone. Pour simuler le switch, appeler
+directement `POST /api/issuer/authorizations` (Swagger UI ou curl). Le fichier de compensation de B arrive
+par Kafka (lot L14).
+
+
+**Image Docker du service** (environnement commun, `cartati-socle/infra`) : `<service>/Dockerfile`, contexte =
+racine de ce dépôt + contexte nommé `socle` pour compiler `cartati-commons` sans le copier ici
+(modèle dans `cartati-socle/infra/README.md`). Activée par `COMPOSE_PROFILES=equipe-c` côté socle.
+
 ## Lancement en local
-1. Démarrer le socle : voir `cartati-socle/README.md` (`mvn install` publie aussi `cartati-commons` en local).
+1. Démarrer le socle : `cd ../cartati-socle && mvn -q install` (publie `cartati-commons` en local), puis
+   `cd infra && docker compose up -d`. Démarrer l'environnement local de l'équipe (ci-dessus).
 2. `cp .env.example .env` et remplir les valeurs.
 3. `mvn -q verify` puis `mvn -pl <service> spring-boot:run` : le service s'enregistre dans l'Eureka du socle
    et devient accessible via la gateway (http://localhost:8080).

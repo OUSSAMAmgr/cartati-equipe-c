@@ -1,0 +1,29 @@
+# Dépendances locales de l'équipe C (développement sur le poste).
+# Suppose le socle démarré : cd ../cartati-socle/infra && docker compose up -d
+# (Eureka localhost:8761, Kafka localhost:9092, Redis localhost:6379, Jaeger localhost:4318).
+#   cd infra && docker compose -f docker-compose.local.yml --env-file ../.env up -d
+# Puis lancer le service de l'équipe sur l'hôte : mvn -pl issuer-service spring-boot:run
+# Pas de stub : l'émetteur n'appelle aucune autre équipe en synchrone (il est appelé par le switch ;
+# le fichier de compensation de B arrive par Kafka, lot L14).
+name: cartati-equipe-c
+
+services:
+  postgres-issuer:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: cartati_issuer
+      POSTGRES_USER: ${DB_USERNAME:-cartati}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD doit être défini dans .env}
+    ports:
+      - "127.0.0.1:${ISSUER_DB_PORT:-15436}:5432"
+    volumes:
+      - postgres-issuer:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres-issuer:
