@@ -141,6 +141,15 @@ public final class IssuerFixtures {
                 .contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
+    /** Capture telle que le switch la demande (X-Transaction-Id et Idempotency-Key = transactionId). */
+    public ResultActions capture(UUID transactionId, long amount) throws Exception {
+        return mvc.perform(post("/api/issuer/captures").with(service())
+                .header("X-Transaction-Id", transactionId.toString())
+                .header("Idempotency-Key", transactionId.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"transactionId\":\"" + transactionId + "\",\"amount\":" + amount + "}"));
+    }
+
     public JsonNode json(String body) throws Exception {
         return objectMapper.readTree(body);
     }
