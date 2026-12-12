@@ -129,6 +129,21 @@ class IssuerContractTest extends PostgresIntegrationTest {
                 .andExpect(openApi().isValid(ISSUER));
     }
 
+    @Test
+    void reversals_follow_the_contract() throws Exception {
+        UUID tx = UUID.randomUUID();
+        authorize(tx, IssuerFixtures.authorizationBody(tx, fixtures.cardWithBalance(10_000), 1_000, "POS"))
+                .andExpect(status().isOk());
+        for (UUID id : new UUID[] {tx, tx, UUID.randomUUID()}) {
+            mvc.perform(post("/api/issuer/reversals").with(service()).header("X-Transaction-Id", id.toString())
+                            .header("Idempotency-Key", id.toString()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"transactionId\":\"" + id + "\",\"reason\":\"ISSUER_TIMEOUT\",\"amount\":1000,"
+                                    + "\"requestedAt\":\"2026-12-12T10:00:00Z\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(openApi().isValid(ISSUER));
+        }
+    }
+
     private ResultActions verify(UUID tx, String otp) throws Exception {
         return mvc.perform(post("/api/issuer/otp/verify").with(service()).header("X-Transaction-Id", tx.toString())
                 .contentType(MediaType.APPLICATION_JSON)
