@@ -34,4 +34,13 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
     @Query(value = "UPDATE accounts SET available = available - :amount, held = held + :amount "
             + "WHERE id = :id AND available >= :amount", nativeQuery = true)
     int hold(@Param("id") UUID id, @Param("amount") long amount);
+
+    /**
+     * Libération d'une provision (reversal, annulation) : la provision baisse et le disponible remonte, SEULEMENT
+     * si la provision du compte la couvre. Renvoie 1, ou 0 si la provision manque (incohérence, jamais attendue).
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE accounts SET available = available + :amount, held = held - :amount "
+            + "WHERE id = :id AND held >= :amount", nativeQuery = true)
+    int release(@Param("id") UUID id, @Param("amount") long amount);
 }

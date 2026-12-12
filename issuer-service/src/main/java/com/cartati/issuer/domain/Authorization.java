@@ -152,6 +152,16 @@ public class Authorization {
         respondedAt = now.truncatedTo(ChronoUnit.MICROS);
     }
 
+    /**
+     * Reversal ou annulation : EN_ATTENTE (OTP non saisi) ou AUTORISEE → ANNULEE. La provision éventuelle est
+     * libérée par l'appelant, dans la même transaction.
+     */
+    public void cancel(Instant now) {
+        status = status.transitionTo(TransactionStatus.ANNULEE);
+        pendingReason = null;
+        respondedAt = now.truncatedTo(ChronoUnit.MICROS);
+    }
+
     /** Paiement en ligne : reste EN_ATTENTE jusqu'à la vérification de l'OTP (aucune provision posée). */
     public void awaitOtp(Instant now) {
         if (status != TransactionStatus.EN_ATTENTE) {

@@ -13,6 +13,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param limits        plafonds par défaut et maximaux, en centimes
  * @param crypto        clés de protection du PAN (variables d'environnement uniquement)
  * @param otp           3D Secure simplifié : durée de vie du code et nombre d'essais
+ * @param issuerId      identifiant de la banque dans le switch (bin_ranges.issuer_id) : seuls les reversals
+ *                      adressés à cet émetteur sont traités, et ses accusés le portent
  */
 @ConfigurationProperties("cartati.issuer")
 public record IssuerProperties(
@@ -20,7 +22,8 @@ public record IssuerProperties(
         @DefaultValue("3") int cardValidityYears,
         @DefaultValue Limits limits,
         @DefaultValue Crypto crypto,
-        @DefaultValue Otp otp
+        @DefaultValue Otp otp,
+        @DefaultValue("BANK_C") String issuerId
 ) {
 
     public IssuerProperties {
