@@ -52,6 +52,23 @@ racine de ce dépôt + contexte nommé `socle` pour compiler `cartati-commons` s
 3. `mvn -q verify` puis `mvn -pl <service> spring-boot:run` : le service s'enregistre dans l'Eureka du socle
    et devient accessible via la gateway (http://localhost:8080).
 
+## issuer-service
+- Port 8085, Swagger UI : http://localhost:8085/swagger-ui.html (bouton « Authorize » : coller un accessToken).
+- Base PostgreSQL `cartati_issuer`, schéma par migrations Flyway (`issuer-service/src/main/resources/db/migration`).
+- Tests : `mvn -q verify` démarre un PostgreSQL **Testcontainers** (Docker requis) partagé par toute la suite
+  (`PostgresIntegrationTest`) ; requêtes authentifiées par `jwt()` de spring-security-test.
+- Image : `docker build -f issuer-service/Dockerfile --build-context socle=../cartati-socle -t cartati/issuer-service .`
+
+### JWT sans le socle complet
+Le service valide les JWT de user-service (cartati-commons) en lisant son JWKS
+(`CARTATI_SECURITY_JWT_JWKSETURI`, défaut `http://localhost:8080/.well-known/jwks.json` via la gateway).
+La stack locale de l'équipe ne contient pas user-service :
+- soit démarrer le socle (`cd ../cartati-socle/infra && docker compose up -d`) et se connecter par
+  `POST http://localhost:8080/api/auth/login` ;
+- soit fixer la clé publique (`CARTATI_SECURITY_JWT_PUBLICKEY`, X.509 PEM ou base64 sur une ligne) qui
+  correspond à une clé privée de test, et signer soi-même ses jetons (claims `iss=cartati-user-service`,
+  `aud=cartati`, `roles=[...]`).
+
 ## Conventions
 - Structure de chaque service identique à `user-service` du socle :
   `config/ domain/ dto/ exception/ mapper/ repository/ security/ service/ web/`, packages `com.cartati.<service>`.
