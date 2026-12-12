@@ -2,6 +2,7 @@ package com.cartati.issuer.domain;
 
 import java.time.Instant;
 import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.UUID;
@@ -21,7 +22,7 @@ import com.cartati.issuer.exception.InvalidLimitsException;
 import com.cartati.issuer.exception.UnsupportedCardOperationException;
 
 /**
- * Carte émise (classique ou prépayée). Le PAN complet n'est présent que chiffré ({@code panEncrypted}) ; l'entité n'expose ni le PAN ni
+ * Carte émise (classique, prépayée ou virtuelle). Le PAN complet n'est présent que chiffré ({@code panEncrypted}) ; l'entité n'expose ni le PAN ni
  * le CVV. Règles métier (opposition, plafonds, expiration) portées ici ; {@code @Version} protège les
  * modifications concurrentes (deux changements de plafonds simultanés : le second reçoit 409).
  */
@@ -83,6 +84,19 @@ public class Card {
     @Column(name = "closed_at")
     private Instant closedAt;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "virtual_usage", length = 20, updatable = false)
+    private VirtualUsage virtualUsage;
+
+    @Column(name = "valid_until", updatable = false)
+    private Instant validUntil;
+
+    @Column(name = "max_amount", updatable = false)
+    private Long maxAmount;
+
+    @Column(name = "allowed_merchant_id", length = 64, updatable = false)
+    private String allowedMerchantId;
+
     @Version
     private Long version;
 
@@ -103,6 +117,29 @@ public class Card {
     public static Card issuePrepaid(UUID prepaidAccountId, UUID cardholderId, ProtectedPan pan, YearMonth expiry,
                                     Money dailyLimit, Money monthlyLimit) {
         return issue(CardType.PREPAID, prepaidAccountId, cardholderId, pan, expiry, dailyLimit, monthlyLimit);
+    }
+
+    /**
+     * Virtuelle temporaire sur un compte de financement : valable jusqu'à {@code validUntil} (la date
+     * d'expiration imprimée est son mois), montant maximum cumulé {@code maxAmount}, commerçant unique facultatif.
+     * Les plafonds jour/mois valent le montant maximum (pour l'affichage) ; c'est le cumul sur la vie de la carte
+     * qui est contrôlé.
+     */
+    public static Card issueVirtual(UUID fundingAccountId, UUID cardholderId, ProtectedPan pan, VirtualUsage usage,
+                                    Instant validUntil, Money maxAmount, String allowedMerchantId) {
+        Objects.requireNonNull(usage, "usage");
+        Objects.requireNonNull(validUntil, "validUntil");
+        if (maxAmount == null || !maxAmount.isPositive()) {
+            throw new InvalidLimitsException("Le montant maximum d'une carte virtuelle est strictement positif");
+        }
+        Instant until = validUntil.truncatedTo(ChronoUnit.MICROS);
+        Card card = issue(CardType.VIRTUAL, fundingAccountId, cardholderId, pan,
+                YearMonth.from(until.atZone(ZoneOffset.UTC)), maxAmount, maxAmount);
+        card.virtualUsage = usage;
+        card.validUntil = until;
+        card.maxAmount = maxAmount.toCents();
+        card.allowedMerchantId = allowedMerchantId == null || allowedMerchantId.isBlank() ? null : allowedMerchantId;
+        return card;
     }
 
     private static Card issue(CardType type, UUID accountId, UUID cardholderId, ProtectedPan pan, YearMonth expiry,
@@ -168,8 +205,8 @@ public class Card {
     }
 
     /**
-     * Clôture définitive (prépayée dont le solde est remboursé). Possible depuis ACTIVE ou BLOCKED : une prépayée
-     * volée se clôture pour récupérer son argent. Le remboursement du solde est fait par l'appelant, dans la même
+     * Clôture définitive (prépayée dont le solde est remboursé, virtuelle révoquée). Possible depuis ACTIVE,
+     * BLOCKED ou USED : une prépayée volée se clôture pour récupérer son argent. Le remboursement du solde est fait par l'appelant, dans la même
      * transaction.
      */
     public void close(Instant now) {
@@ -195,6 +232,31 @@ public class Card {
     /** Une carte est valable jusqu'au dernier jour de son mois d'expiration inclus. */
     public boolean isExpiredAt(YearMonth current) {
         return current.isAfter(getExpiry());
+    }
+
+    /**
+     * Expiration à l'instant donné : une virtuelle l'est dès sa fin de validité atteinte (à la seconde), les
+     * autres cartes après leur mois d'expiration (UTC).
+     */
+    public boolean isExpiredAt(Instant now) {
+        if (type == CardType.VIRTUAL) {
+            return !now.isBefore(validUntil);
+        }
+        return isExpiredAt(YearMonth.from(now.atZone(ZoneOffset.UTC)));
+    }
+
+    /** Virtuelle à usage unique déjà consommée par une autorisation accordée. */
+    public boolean isUsed() {
+        return status == CardStatus.USED;
+    }
+
+    public boolean isSingleUse() {
+        return virtualUsage == VirtualUsage.SINGLE_USE;
+    }
+
+    /** Vrai si la carte est limitée à un commerçant et que {@code merchantId} n'est pas celui-là. */
+    public boolean refusesMerchant(String merchantId) {
+        return allowedMerchantId != null && !allowedMerchantId.equals(merchantId);
     }
 
     public boolean isBlocked() {
@@ -273,6 +335,23 @@ public class Card {
 
     public Instant getClosedAt() {
         return closedAt;
+    }
+
+    public VirtualUsage getVirtualUsage() {
+        return virtualUsage;
+    }
+
+    public Instant getValidUntil() {
+        return validUntil;
+    }
+
+    /** Montant maximum cumulé d'une virtuelle ; null pour les autres produits. */
+    public Money getMaxAmount() {
+        return maxAmount == null ? null : Money.ofCents(maxAmount);
+    }
+
+    public String getAllowedMerchantId() {
+        return allowedMerchantId;
     }
 
     /** Jamais le PAN ni ses empreintes. */

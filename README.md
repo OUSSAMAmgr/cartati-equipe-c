@@ -97,7 +97,8 @@ porteur, comptes et cartes (ressource d'un autre porteur : 404, pas d'énumérat
 | `POST /api/issuer/cards/prepaid` | back-office | Émet une prépayée sur un compte `PREPAID` neuf (KYC `BASIC` par défaut) |
 | `POST /api/issuer/cards/{id}/topups` | back-office, CLIENT | Recharge idempotente sur `topupId` (espèces : back-office ; sinon `sourceAccountId`) |
 | `PUT /api/issuer/accounts/{id}/kyc` | back-office | Niveau KYC du compte prépayé (`BASIC`, `VERIFIED`, `FULL`) |
-| `POST /api/issuer/cards/{id}/close` | back-office, CLIENT | Clôture d'une prépayée, solde viré sur un compte courant (idempotent) |
+| `POST /api/issuer/cards/virtual` | back-office, CLIENT | Crée une virtuelle temporaire sur un compte courant (PAN et CVV une seule fois) |
+| `POST /api/issuer/cards/{id}/close` | back-office, CLIENT | Clôture d'une prépayée (solde viré sur un compte courant) ou révocation d'une virtuelle (idempotent) |
 
 ### Carte prépayée (L12)
 - Une prépayée a **son propre compte** (`account_type = PREPAID`) : la provision d'une autorisation est le même
@@ -117,6 +118,24 @@ porteur, comptes et cartes (ressource d'un autre porteur : 404, pas d'énumérat
   clé = id de la carte) sur le compte courant choisi (`refundAccountId`) ou le plus ancien. Possible sur une carte
   volée. Une carte close : autorisation `CARTE_BLOQUEE`, toute autre opération 409 `CARTE_CLOSE`.
 - Un versement guichet sur un compte prépayé est refusé (422 `COMPTE_INVALIDE`) : il contournerait le plafond KYC.
+
+### Carte virtuelle temporaire (L12)
+- Créée par le porteur (`fundingAccountId` : un de ses comptes courants ouverts, sinon 404 ou 422 `COMPTE_INVALIDE`),
+  `usage` `SINGLE_USE` ou `DURATION`, `validityMinutes` (défaut 4 h, au plus 24 h), `maxAmount` (au plus 5 000 MAD),
+  `merchantId` facultatif (commerçant unique) ; hors bornes : 422 `CARTE_VIRTUELLE_INVALIDE`
+  (`cartati.issuer.virtual-card`).
+- **Pas de solde propre** : elle débite son compte de financement (`cards.account_id`). Contrôles dans la décision,
+  carte verrouillée : révoquée → `CARTE_BLOQUEE` ; consommée (`USED`) ou `valid_until` atteint (à la seconde) →
+  `CARTE_EXPIREE` ; autre commerçant → `FRAUDE_SUSPECTEE` (le numéro a fui) ; cumul des autorisations
+  AUTORISEE/CAPTUREE/REMBOURSEE + montant > `maxAmount` → `PLAFOND_DEPASSE`.
+- **Usage unique** : la carte passe `USED` dans la transaction de la provision qui l'utilise (un refus ne la consomme
+  pas) ; 12 autorisations simultanées → une seule accordée (`VirtualCardConcurrencyIntegrationTest`).
+- **Expire pendant une autorisation** : l'expiration est relue dans la transaction qui pose la provision ; une
+  virtuelle qui expire entre l'envoi de l'OTP et sa saisie est refusée `CARTE_EXPIREE`, sans débit. Une autorisation
+  accordée avant l'expiration garde sa provision (reversal, capture au L13).
+- **Remboursement après expiration** : l'argent revient sur le compte de financement, puisque c'est lui que la carte
+  débite (reversal testé ; remboursements commerçant au L13).
+- **Révocation** : `POST /cards/{id}/close` → `CLOSED`, rien à rembourser.
 
 ### Autorisation (contrat `issuer.yaml`, appelant : le switch avec un jeton de service)
 - `POST /api/issuer/authorizations` : décision idempotente sur `transactionId` ; un refus est un 200
