@@ -12,6 +12,6 @@ public class CardMapper {
         return new CardResponse(card.getId(), card.getAccountId(), card.getCardholderId(), card.getType(),
                 card.getMaskedPan(), card.getExpiry().getMonthValue(), card.getExpiry().getYear(), card.getStatus(),
                 card.getBlockReason(), card.getBlockedAt(), card.getDailyLimit().toCents(),
-                card.getMonthlyLimit().toCents(), card.getCreatedAt());
+                card.getMonthlyLimit().toCents(), card.getCreatedAt(), card.getClosedAt());
     }
 }

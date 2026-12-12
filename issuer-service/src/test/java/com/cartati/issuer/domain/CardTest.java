@@ -10,8 +10,10 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import com.cartati.commons.money.Money;
+import com.cartati.issuer.exception.CardClosedException;
 import com.cartati.issuer.exception.DefinitiveOppositionException;
 import com.cartati.issuer.exception.InvalidLimitsException;
+import com.cartati.issuer.exception.UnsupportedCardOperationException;
 
 class CardTest {
 
@@ -84,5 +86,36 @@ class CardTest {
         Card card = card();
         assertThat(card.isExpiredAt(YearMonth.of(2029, 12))).isFalse();
         assertThat(card.isExpiredAt(YearMonth.of(2030, 1))).isTrue();
+    }
+
+    private static Card prepaid() {
+        return Card.issuePrepaid(UUID.randomUUID(), UUID.randomUUID(),
+                new Card.ProtectedPan(new byte[] {1, 2, 3}, "p".repeat(64), "453210******1234", "c".repeat(64)),
+                YearMonth.of(2029, 12), Money.ofCents(500_000), Money.ofCents(2_000_000));
+    }
+
+    @Test
+    void a_prepaid_card_is_closed_for_good_even_when_stolen() {
+        Card card = prepaid();
+        card.block(BlockReason.STOLEN, Instant.now());
+
+        card.close(Instant.parse("2026-12-12T10:00:00.123456789Z"));
+
+        assertThat(card.getType()).isEqualTo(CardType.PREPAID);
+        assertThat(card.isClosed()).isTrue();
+        assertThat(card.getClosedAt()).isEqualTo(Instant.parse("2026-12-12T10:00:00.123456Z"));
+        assertThatThrownBy(() -> card.close(Instant.now())).isInstanceOf(CardClosedException.class);
+        assertThatThrownBy(card::unblock).isInstanceOf(CardClosedException.class);
+        assertThatThrownBy(() -> card.block(BlockReason.TEMPORARY, Instant.now()))
+                .isInstanceOf(CardClosedException.class);
+        assertThatThrownBy(() -> card.changeLimits(Money.ofCents(100), Money.ofCents(200), MAX_DAILY, MAX_MONTHLY))
+                .isInstanceOf(CardClosedException.class);
+    }
+
+    @Test
+    void a_classic_card_is_not_closed() {
+        Card card = card();
+        assertThatThrownBy(() -> card.close(Instant.now())).isInstanceOf(UnsupportedCardOperationException.class);
+        assertThat(card.getStatus()).isEqualTo(CardStatus.ACTIVE);
     }
 }

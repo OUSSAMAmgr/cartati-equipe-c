@@ -19,12 +19,22 @@ import com.cartati.issuer.crypto.PanGenerator;
 import com.cartati.issuer.domain.Account;
 import com.cartati.issuer.domain.BlockReason;
 import com.cartati.issuer.domain.Card;
+import com.cartati.issuer.domain.CardType;
+import com.cartati.issuer.domain.Cardholder;
+import com.cartati.issuer.domain.KycLevel;
+import com.cartati.issuer.domain.LedgerEntry;
+import com.cartati.issuer.domain.LedgerEntryType;
+import com.cartati.issuer.dto.CardClosureResponse;
 import com.cartati.issuer.dto.CardLimitsRequest;
 import com.cartati.issuer.dto.CardResponse;
+import com.cartati.issuer.dto.CloseCardRequest;
 import com.cartati.issuer.dto.IssueCardRequest;
+import com.cartati.issuer.dto.IssuePrepaidCardRequest;
 import com.cartati.issuer.dto.IssuedCardResponse;
 import com.cartati.issuer.exception.AccountNotFoundException;
 import com.cartati.issuer.exception.CardNotFoundException;
+import com.cartati.issuer.exception.CardholderNotFoundException;
+import com.cartati.issuer.exception.InvalidAccountException;
 import com.cartati.issuer.mapper.CardMapper;
 import com.cartati.issuer.repository.AccountRepository;
 import com.cartati.issuer.repository.CardRepository;
@@ -32,7 +42,7 @@ import com.cartati.issuer.repository.CardholderRepository;
 import com.cartati.issuer.security.CurrentCaller;
 
 /**
- * Cycle de vie des cartes classiques : émission, consultation, blocage/opposition, plafonds.
+ * Cycle de vie des cartes : émission (classique, prépayée), consultation, blocage/opposition, plafonds, clôture.
  * Le PAN clair n'existe qu'en mémoire pendant l'émission ; il est chiffré, hashé et masqué avant toute
  * persistance, et n'est JAMAIS journalisé (seulement la forme masquée).
  */
@@ -47,6 +57,7 @@ public class CardService {
     private final AccountRepository accountRepository;
     private final CardholderRepository cardholderRepository;
     private final CardholderService cardholderService;
+    private final LedgerWriter ledgerWriter;
     private final PanGenerator panGenerator;
     private final PanCipher panCipher;
     private final CardDigests digests;
@@ -57,12 +68,13 @@ public class CardService {
 
     public CardService(CardRepository cardRepository, AccountRepository accountRepository,
                        CardholderRepository cardholderRepository, CardholderService cardholderService,
-                       PanGenerator panGenerator, PanCipher panCipher, CardDigests digests,
+                       LedgerWriter ledgerWriter, PanGenerator panGenerator, PanCipher panCipher, CardDigests digests,
                        IssuerProperties properties, CardMapper mapper, CurrentCaller caller, Clock clock) {
         this.cardRepository = cardRepository;
         this.accountRepository = accountRepository;
         this.cardholderRepository = cardholderRepository;
         this.cardholderService = cardholderService;
+        this.ledgerWriter = ledgerWriter;
         this.panGenerator = panGenerator;
         this.panCipher = panCipher;
         this.digests = digests;
@@ -75,22 +87,95 @@ public class CardService {
     @Transactional
     public IssuedCardResponse issueClassic(IssueCardRequest request) {
         Account account = accountRepository.findById(request.accountId()).orElseThrow(AccountNotFoundException::new);
+        if (!account.isOpenCurrentAccount()) {
+            throw new InvalidAccountException("Une carte classique s'émet sur un compte courant ouvert");
+        }
+        return issue(CardType.CLASSIC, account, request.dailyLimit(), request.monthlyLimit());
+    }
+
+    /** Prépayée : un compte PREPAID vide (plafond du niveau KYC) est ouvert pour elle, puis la carte. */
+    @Transactional
+    public IssuedCardResponse issuePrepaid(IssuePrepaidCardRequest request) {
+        Cardholder cardholder = cardholderRepository.findById(request.cardholderId())
+                .orElseThrow(CardholderNotFoundException::new);
+        KycLevel kyc = request.kycLevel() != null ? request.kycLevel() : KycLevel.BASIC;
+        Account account = accountRepository.save(Account.openPrepaid(cardholder.getId(), kyc,
+                Money.ofCents(properties.prepaid().ceiling(kyc))));
+        log.info("Compte prépayé {} ouvert pour le porteur {} (KYC {}, plafond {} MAD)", account.getId(),
+                cardholder.getId(), kyc, account.getMaxBalance());
+        return issue(CardType.PREPAID, account, request.dailyLimit(), request.monthlyLimit());
+    }
+
+    private IssuedCardResponse issue(CardType type, Account account, Long dailyLimit, Long monthlyLimit) {
         IssuerProperties.Limits limits = properties.limits();
-        Money daily = Money.ofCents(request.dailyLimit() != null ? request.dailyLimit() : limits.defaultDaily());
-        Money monthly = Money.ofCents(request.monthlyLimit() != null ? request.monthlyLimit() : limits.defaultMonthly());
+        Money daily = Money.ofCents(dailyLimit != null ? dailyLimit : limits.defaultDaily());
+        Money monthly = Money.ofCents(monthlyLimit != null ? monthlyLimit : limits.defaultMonthly());
 
         String pan = uniquePan();
         String cvv = panGenerator.newCvv();
-        Card.ProtectedPan protectedPan = new Card.ProtectedPan(panCipher.encrypt(pan), digests.panHash(pan),
-                PanMasker.mask(pan), digests.cvvHash(pan, cvv));
+        Card.ProtectedPan protectedPan = protect(pan, cvv);
         YearMonth expiry = YearMonth.now(clock).plusYears(properties.cardValidityYears());
 
-        Card card = Card.issueClassic(account.getId(), account.getCardholderId(), protectedPan, expiry, daily, monthly);
+        Card card = type == CardType.PREPAID
+                ? Card.issuePrepaid(account.getId(), account.getCardholderId(), protectedPan, expiry, daily, monthly)
+                : Card.issueClassic(account.getId(), account.getCardholderId(), protectedPan, expiry, daily, monthly);
         validateAgainstMaximums(card, daily, monthly);
         cardRepository.save(card);
-        log.info("Carte {} émise sur le compte {} : {}, expire {}", card.getId(), account.getId(),
+        log.info("Carte {} {} émise sur le compte {} : {}, expire {}", type, card.getId(), account.getId(),
                 card.getMaskedPan(), expiry);
         return new IssuedCardResponse(mapper.toResponse(card), pan, cvv);
+    }
+
+    /**
+     * Clôture d'une prépayée : la carte passe CLOSED et son solde est viré sur un compte courant du porteur, dans
+     * une transaction, la carte verrouillée (une autorisation simultanée voit la carte close après nous, ou pose
+     * sa provision avant nous et la clôture est refusée avec PROVISIONS_EN_COURS). Idempotente : une carte déjà
+     * close renvoie la même réponse.
+     */
+    @Transactional
+    public CardClosureResponse close(UUID cardId, CloseCardRequest request) {
+        Card card = cardRepository.findByIdForUpdate(cardId).orElseThrow(CardNotFoundException::new);
+        checkAccess(card);
+        if (card.isClosed()) {
+            return closureReplay(card);
+        }
+        Account refundAccount = card.getType() == CardType.PREPAID ? refundAccount(card, request) : null;
+        card.close(clock.instant());
+        cardRepository.saveAndFlush(card);
+        Money refunded = Money.ZERO;
+        if (refundAccount != null) {
+            refunded = ledgerWriter.closePrepaid(card.getAccountId(), card.getId(), refundAccount.getId());
+        }
+        log.info("Carte {} {} ({}) clôturée, {} MAD remboursés", card.getType(), card.getId(), card.getMaskedPan(),
+                refunded);
+        return new CardClosureResponse(mapper.toResponse(card), refunded.toCents(),
+                refunded.isPositive() ? refundAccount.getId() : null);
+    }
+
+    /** Compte courant ouvert du même porteur : celui demandé, sinon le plus ancien. */
+    private Account refundAccount(Card card, CloseCardRequest request) {
+        if (request != null && request.refundAccountId() != null) {
+            Account account = cardholderService.accessibleAccount(request.refundAccountId());
+            if (!account.isOpenCurrentAccount() || !account.getCardholderId().equals(card.getCardholderId())) {
+                throw new InvalidAccountException("Le remboursement va sur un compte courant ouvert du porteur");
+            }
+            return account;
+        }
+        return accountRepository.findByCardholderIdOrderByCreatedAt(card.getCardholderId()).stream()
+                .filter(Account::isOpenCurrentAccount).findFirst()
+                .orElseThrow(() -> new InvalidAccountException("Aucun compte courant ouvert pour rembourser le solde"));
+    }
+
+    /** Réponse d'une clôture déjà faite, reconstruite depuis le ledger (virement TRANSFER_IN, clé : cardId). */
+    private CardClosureResponse closureReplay(Card card) {
+        var refund = ledgerWriter.find(card.getId(), LedgerEntryType.TRANSFER_IN);
+        return new CardClosureResponse(mapper.toResponse(card),
+                refund.map(e -> e.getAmount().toCents()).orElse(0L), refund.map(LedgerEntry::getAccountId).orElse(null));
+    }
+
+    private Card.ProtectedPan protect(String pan, String cvv) {
+        return new Card.ProtectedPan(panCipher.encrypt(pan), digests.panHash(pan), PanMasker.mask(pan),
+                digests.cvvHash(pan, cvv));
     }
 
     public CardResponse findById(UUID cardId) {
@@ -147,10 +232,15 @@ public class CardService {
     }
 
     /** La carte, si elle existe et si l'appelant y a droit (back-office ou porteur) ; sinon 404 CARTE_INCONNUE. */
-    private Card accessibleCard(UUID cardId) {
+    Card accessibleCard(UUID cardId) {
         Card card = cardRepository.findById(cardId).orElseThrow(CardNotFoundException::new);
+        checkAccess(card);
+        return card;
+    }
+
+    private void checkAccess(Card card) {
         if (caller.isBackOffice()) {
-            return card;
+            return;
         }
         UUID userId = caller.userIdOrNull();
         boolean owner = userId != null && cardholderRepository.findById(card.getCardholderId())
@@ -158,6 +248,5 @@ public class CardService {
         if (!owner) {
             throw new CardNotFoundException();
         }
-        return card;
     }
 }
