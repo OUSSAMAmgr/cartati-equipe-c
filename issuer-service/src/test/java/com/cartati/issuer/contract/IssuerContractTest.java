@@ -156,6 +156,21 @@ class IssuerContractTest extends PostgresIntegrationTest {
         fixtures.capture(UUID.randomUUID(), 800).andExpect(status().isNotFound()).andExpect(openApi().isValid(ISSUER));
     }
 
+    @Test
+    void refunds_follow_the_contract() throws Exception {
+        UUID tx = fixtures.captured(fixtures.cardWithBalance(10_000), 1_000);
+        UUID refundId = UUID.randomUUID();
+        fixtures.refund(refundId, tx, 400).andExpect(status().isOk()).andExpect(openApi().isValid(ISSUER));
+        fixtures.refund(refundId, tx, 400).andExpect(status().isOk()).andExpect(openApi().isValid(ISSUER));
+        fixtures.refund(refundId, tx, 500).andExpect(status().isConflict()).andExpect(openApi().isValid(ISSUER));
+        fixtures.refund(UUID.randomUUID(), tx, 700).andExpect(status().isUnprocessableEntity())
+                .andExpect(openApi().isValid(ISSUER));
+        fixtures.refund(UUID.randomUUID(), tx, 600).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REMBOURSEE")).andExpect(openApi().isValid(ISSUER));
+        fixtures.refund(UUID.randomUUID(), UUID.randomUUID(), 600).andExpect(status().isNotFound())
+                .andExpect(openApi().isValid(ISSUER));
+    }
+
     private ResultActions verify(UUID tx, String otp) throws Exception {
         return mvc.perform(post("/api/issuer/otp/verify").with(service()).header("X-Transaction-Id", tx.toString())
                 .contentType(MediaType.APPLICATION_JSON)

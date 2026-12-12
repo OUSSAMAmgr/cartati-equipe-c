@@ -150,6 +150,24 @@ public final class IssuerFixtures {
                 .content("{\"transactionId\":\"" + transactionId + "\",\"amount\":" + amount + "}"));
     }
 
+    /** Remboursement tel que le switch le demande (Idempotency-Key = refundId, X-Transaction-Id = transactionId). */
+    public ResultActions refund(UUID refundId, UUID transactionId, long amount) throws Exception {
+        return mvc.perform(post("/api/issuer/refunds").with(service())
+                .header("X-Transaction-Id", transactionId.toString())
+                .header("Idempotency-Key", refundId.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"refundId\":\"" + refundId + "\",\"transactionId\":\"" + transactionId
+                        + "\",\"amount\":" + amount + "}"));
+    }
+
+    /** Transaction autorisée puis capturée en totalité sur cette carte. */
+    public UUID captured(IssuedCard card, long amount) throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        authorize(transactionId, card, amount, "POS");
+        capture(transactionId, amount).andExpect(status().isOk());
+        return transactionId;
+    }
+
     public JsonNode json(String body) throws Exception {
         return objectMapper.readTree(body);
     }
