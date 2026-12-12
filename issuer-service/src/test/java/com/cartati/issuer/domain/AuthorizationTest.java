@@ -14,6 +14,7 @@ import com.cartati.commons.transaction.IllegalTransitionException;
 import com.cartati.commons.transaction.RefusalCode;
 import com.cartati.commons.transaction.TransactionStatus;
 import com.cartati.issuer.exception.AmountAboveAuthorizedException;
+import com.cartati.issuer.exception.RefundExceedsCapturedException;
 
 class AuthorizationTest {
 
@@ -76,6 +77,32 @@ class AuthorizationTest {
         assertThatThrownBy(() -> pending.capture(Money.ofCents(1_000), NOW))
                 .isInstanceOf(IllegalTransitionException.class);
         assertThat(pending.isCaptured()).isFalse();
+    }
+
+    @Test
+    void refunds_add_up_to_the_captured_amount_then_the_transaction_is_refunded() {
+        Authorization authorization = pending();
+        authorization.authorize("A1B2C3", NOW);
+        authorization.capture(Money.ofCents(1_000), NOW);
+
+        authorization.refund(Money.ofCents(400), NOW);
+        assertThat(authorization.getStatus()).isEqualTo(TransactionStatus.CAPTUREE);
+        assertThatThrownBy(() -> authorization.refund(Money.ofCents(601), NOW))
+                .isInstanceOf(RefundExceedsCapturedException.class);
+        authorization.refund(Money.ofCents(600), NOW);
+
+        assertThat(authorization.getStatus()).isEqualTo(TransactionStatus.REMBOURSEE);
+        assertThat(authorization.getRefundedAmount()).isEqualTo(Money.ofCents(1_000));
+        assertThatThrownBy(() -> authorization.refund(Money.ofCents(1), NOW))
+                .isInstanceOf(RefundExceedsCapturedException.class);
+    }
+
+    @Test
+    void an_authorization_not_captured_cannot_be_refunded() {
+        Authorization authorization = pending();
+        authorization.authorize("A1B2C3", NOW);
+        assertThatThrownBy(() -> authorization.refund(Money.ofCents(100), NOW))
+                .isInstanceOf(IllegalTransitionException.class);
     }
 
     @Test

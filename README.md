@@ -198,6 +198,17 @@ capturable. Déjà capturée : même montant → réponse rejouée (`Idempotent-
 `refunded_amount`, `captured_at` (V8, CHECK capturé ≤ autorisé, remboursé ≤ capturé). Tests :
 `CaptureIntegrationTest`, `CaptureConcurrencyIntegrationTest` (8 captures simultanées, capture contre annulation).
 
+### Remboursements (`POST /api/issuer/refunds`, rôle SERVICE, L13)
+`Idempotency-Key` = `refundId`, `X-Transaction-Id` = `transactionId`. Sous le verrou du `transactionId`
+(`RefundService`) : CAPTUREE (ou REMBOURSEE) exigée, sinon 409 `TRANSITION_INTERDITE` ; somme des remboursements
+≤ capturé contrôlée sur le total à jour (422 `REMBOURSEMENT_EXCESSIF`, CHECK en base en filet) ; total atteint →
+REMBOURSEE. Ledger REFUND (clé `refundId`) + crédit atomique. Compte crédité : celui de la carte
+(`CARD_ACCOUNT`), le compte de financement d'une virtuelle, ou pour une prépayée close le compte qui a reçu son
+solde (`TRANSFER_IN` clé cardId) → `FUNDING_ACCOUNT`. Table `refunds` (V9) : réponse rejouée à l'identique
+(`Idempotent-Replayed`), même `refundId` avec un autre montant ou une autre transaction → 409. Le plafond KYC
+d'une prépayée n'est pas contrôlé sur un remboursement. Tests : `RefundIntegrationTest`,
+`RefundConcurrencyIntegrationTest` (10 remboursements partiels simultanés : jamais au-delà du capturé).
+
 ### Kafka (contrat `events.yaml`)
 - Outbox transactionnelle et consommateurs idempotents de `cartati-commons` (tables `outbox_events`,
   `processed_events`, migration V5) ; topics `payment.reversal` et `payment.status` déclarés avec leur `.DLT`.
