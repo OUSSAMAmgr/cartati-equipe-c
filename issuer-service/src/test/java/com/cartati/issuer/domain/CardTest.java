@@ -118,4 +118,45 @@ class CardTest {
         assertThatThrownBy(() -> card.close(Instant.now())).isInstanceOf(UnsupportedCardOperationException.class);
         assertThat(card.getStatus()).isEqualTo(CardStatus.ACTIVE);
     }
+
+    private static Card virtual(VirtualUsage usage, Instant validUntil, String merchantId) {
+        return Card.issueVirtual(UUID.randomUUID(), UUID.randomUUID(),
+                new Card.ProtectedPan(new byte[] {1, 2, 3}, "v".repeat(64), "453210******5678", "c".repeat(64)),
+                usage, validUntil, Money.ofCents(20_000), merchantId);
+    }
+
+    @Test
+    void a_virtual_card_expires_at_its_exact_end_of_validity() {
+        Instant until = Instant.parse("2026-12-31T23:30:00Z");
+        Card card = virtual(VirtualUsage.DURATION, until, null);
+
+        assertThat(card.getType()).isEqualTo(CardType.VIRTUAL);
+        assertThat(card.getExpiry()).isEqualTo(YearMonth.of(2026, 12));
+        assertThat(card.getMaxAmount()).isEqualTo(Money.ofCents(20_000));
+        assertThat(card.isExpiredAt(until.minusSeconds(1))).isFalse();
+        assertThat(card.isExpiredAt(until)).isTrue();
+        // Une classique, elle, vaut jusqu'à la fin de son mois d'expiration
+        assertThat(card().isExpiredAt(Instant.parse("2029-12-31T23:59:59Z"))).isFalse();
+        assertThat(card().isExpiredAt(Instant.parse("2030-01-01T00:00:00Z"))).isTrue();
+    }
+
+    @Test
+    void a_virtual_card_may_be_restricted_to_one_merchant() {
+        Card locked = virtual(VirtualUsage.SINGLE_USE, Instant.now().plusSeconds(3600), "M-0001");
+        Card open = virtual(VirtualUsage.DURATION, Instant.now().plusSeconds(3600), " ");
+
+        assertThat(locked.isSingleUse()).isTrue();
+        assertThat(locked.refusesMerchant("M-0001")).isFalse();
+        assertThat(locked.refusesMerchant("M-0002")).isTrue();
+        assertThat(open.getAllowedMerchantId()).isNull();
+        assertThat(open.refusesMerchant("M-0002")).isFalse();
+    }
+
+    @Test
+    void a_virtual_card_needs_a_positive_maximum() {
+        assertThatThrownBy(() -> Card.issueVirtual(UUID.randomUUID(), UUID.randomUUID(),
+                new Card.ProtectedPan(new byte[] {1}, "v".repeat(64), "453210******5678", "c".repeat(64)),
+                VirtualUsage.DURATION, Instant.now(), Money.ofCents(0), null))
+                .isInstanceOf(InvalidLimitsException.class);
+    }
 }

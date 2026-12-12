@@ -111,7 +111,7 @@ public class AuthorizationService {
         Authorization authorization = Authorization.create(described, card, clock.instant());
         Optional<RefusalCode> refusal = credentialsRefusal(card, request.card());
         if (refusal.isEmpty() && request.channel() == Channel.ECOMMERCE) {
-            refusal = decision.cardRefusal(card, authorization.getAmount());
+            refusal = decision.cardRefusal(card, authorization);
             if (refusal.isEmpty()) {
                 return awaitOtp(authorization, card);
             }

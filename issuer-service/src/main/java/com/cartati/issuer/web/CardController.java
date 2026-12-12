@@ -23,6 +23,7 @@ import com.cartati.issuer.dto.CardResponse;
 import com.cartati.issuer.dto.CloseCardRequest;
 import com.cartati.issuer.dto.IssueCardRequest;
 import com.cartati.issuer.dto.IssuePrepaidCardRequest;
+import com.cartati.issuer.dto.IssueVirtualCardRequest;
 import com.cartati.issuer.dto.IssuedCardResponse;
 import com.cartati.issuer.dto.TopupRequest;
 import com.cartati.issuer.dto.TopupResponse;
@@ -60,6 +61,14 @@ public class CardController {
         return issued(cardService.issuePrepaid(request));
     }
 
+    @PostMapping("/cards/virtual")
+    @PreAuthorize("hasAnyRole('ADMIN', 'AGENT', 'CLIENT')")
+    @Operation(summary = "Créer une carte virtuelle temporaire (usage unique ou durée, montant maximum, commerçant "
+            + "unique facultatif) sur un compte courant : PAN et CVV une seule fois")
+    public ResponseEntity<IssuedCardResponse> issueVirtual(@Valid @RequestBody IssueVirtualCardRequest request) {
+        return issued(cardService.issueVirtual(request));
+    }
+
     @PostMapping("/cards/{id}/topups")
     @PreAuthorize("hasAnyRole('ADMIN', 'AGENT', 'CLIENT')")
     @Operation(summary = "Recharger une prépayée (espèces au guichet ou depuis un compte courant), idempotent sur "
@@ -76,8 +85,8 @@ public class CardController {
 
     @PostMapping("/cards/{id}/close")
     @PreAuthorize("hasAnyRole('ADMIN', 'AGENT', 'CLIENT')")
-    @Operation(summary = "Clôturer une prépayée (solde remboursé sur un compte courant) ; idempotent ; "
-            + "409 PROVISIONS_EN_COURS")
+    @Operation(summary = "Clôturer une prépayée (solde remboursé sur un compte courant) ou révoquer une virtuelle ; "
+            + "idempotent ; 409 PROVISIONS_EN_COURS")
     public CardClosureResponse close(@PathVariable UUID id, @RequestBody(required = false) CloseCardRequest request) {
         return cardService.close(id, request);
     }
