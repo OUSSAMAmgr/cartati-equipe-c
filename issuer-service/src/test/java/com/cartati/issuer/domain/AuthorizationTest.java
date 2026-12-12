@@ -13,6 +13,7 @@ import com.cartati.commons.money.Money;
 import com.cartati.commons.transaction.IllegalTransitionException;
 import com.cartati.commons.transaction.RefusalCode;
 import com.cartati.commons.transaction.TransactionStatus;
+import com.cartati.issuer.exception.AmountAboveAuthorizedException;
 
 class AuthorizationTest {
 
@@ -47,6 +48,34 @@ class AuthorizationTest {
                 .isInstanceOf(IllegalTransitionException.class);
         assertThatThrownBy(() -> authorization.awaitOtp(NOW)).isInstanceOf(IllegalStateException.class);
         assertThat(authorization.getRefusalCode()).isEqualTo(RefusalCode.SOLDE_INSUFFISANT);
+    }
+
+    @Test
+    void a_partial_capture_returns_the_remainder_to_release() {
+        Authorization authorization = pending();
+        authorization.authorize("A1B2C3", NOW);
+
+        Money remainder = authorization.capture(Money.ofCents(1_000), NOW.plusSeconds(60));
+
+        assertThat(remainder).isEqualTo(Money.ofCents(250));
+        assertThat(authorization.getStatus()).isEqualTo(TransactionStatus.CAPTUREE);
+        assertThat(authorization.getCapturedAmount()).isEqualTo(Money.ofCents(1_000));
+        assertThat(authorization.getCapturedAt()).isEqualTo(NOW.plusSeconds(60));
+        assertThat(authorization.isCaptured()).isTrue();
+    }
+
+    @Test
+    void a_capture_above_the_authorized_amount_or_of_a_pending_authorization_is_refused() {
+        Authorization authorized = pending();
+        authorized.authorize("A1B2C3", NOW);
+        assertThatThrownBy(() -> authorized.capture(Money.ofCents(1_251), NOW))
+                .isInstanceOf(AmountAboveAuthorizedException.class);
+        assertThat(authorized.getStatus()).isEqualTo(TransactionStatus.AUTORISEE);
+
+        Authorization pending = pending();
+        assertThatThrownBy(() -> pending.capture(Money.ofCents(1_000), NOW))
+                .isInstanceOf(IllegalTransitionException.class);
+        assertThat(pending.isCaptured()).isFalse();
     }
 
     @Test
