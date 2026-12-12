@@ -5,6 +5,8 @@ import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
+import com.cartati.issuer.domain.KycLevel;
+
 /**
  * Paramètres de la banque émettrice (préfixe {@code cartati.issuer}).
  *
@@ -13,6 +15,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param limits        plafonds par défaut et maximaux, en centimes
  * @param crypto        clés de protection du PAN (variables d'environnement uniquement)
  * @param otp           3D Secure simplifié : durée de vie du code et nombre d'essais
+ * @param prepaid       carte prépayée : plafond de solde par niveau KYC, en centimes
  * @param issuerId      identifiant de la banque dans le switch (bin_ranges.issuer_id) : seuls les reversals
  *                      adressés à cet émetteur sont traités, et ses accusés le portent
  */
@@ -23,6 +26,7 @@ public record IssuerProperties(
         @DefaultValue Limits limits,
         @DefaultValue Crypto crypto,
         @DefaultValue Otp otp,
+        @DefaultValue Prepaid prepaid,
         @DefaultValue("BANK_C") String issuerId
 ) {
 
@@ -49,6 +53,25 @@ public record IssuerProperties(
             @DefaultValue("") String panEncryptionKey,
             @DefaultValue("") String panHmacKey
     ) {
+    }
+
+    /**
+     * Plafond de solde (disponible + provisions) d'une prépayée selon son niveau KYC. Défauts : 2 000 MAD sans
+     * pièce d'identité, 10 000 MAD vérifiée, 50 000 MAD dossier complet.
+     */
+    public record Prepaid(
+            @DefaultValue("200000") long basicCeiling,
+            @DefaultValue("1000000") long verifiedCeiling,
+            @DefaultValue("5000000") long fullCeiling
+    ) {
+
+        public long ceiling(KycLevel level) {
+            return switch (level) {
+                case BASIC -> basicCeiling;
+                case VERIFIED -> verifiedCeiling;
+                case FULL -> fullCeiling;
+            };
+        }
     }
 
     /** Défauts du contrat : OTP valable 5 minutes, 3 essais au total par transaction. */
