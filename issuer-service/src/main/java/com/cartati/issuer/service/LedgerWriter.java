@@ -60,6 +60,19 @@ public class LedgerWriter {
         return true;
     }
 
+    /**
+     * Libération de la provision d'une autorisation : mouvement RELEASE (clé : transactionId, unique) puis UPDATE
+     * conditionnel du compte. Rejoint la transaction de l'appelant (qui tient le verrou du transactionId).
+     */
+    @Transactional
+    public void release(UUID accountId, Money amount, UUID transactionId) {
+        ledgerRepository.saveAndFlush(LedgerEntry.record(accountId, LedgerEntryType.RELEASE, amount, transactionId,
+                transactionId));
+        if (accountRepository.release(accountId, amount.toCents()) != 1) {
+            throw new IllegalStateException("Provision absente du compte pour la transaction " + transactionId);
+        }
+    }
+
     @Transactional(readOnly = true)
     public Optional<LedgerEntry> find(UUID operationId, LedgerEntryType type) {
         return ledgerRepository.findByOperationIdAndType(operationId, type);
