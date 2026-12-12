@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -30,6 +31,15 @@ public interface CardRepository extends JpaRepository<Card, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM Card c WHERE c.id = :id")
     Optional<Card> findByIdForUpdate(@Param("id") UUID id);
+
+    /**
+     * Consommation d'une virtuelle à usage unique : ACTIVE → USED en une instruction (la carte est déjà verrouillée
+     * par l'autorisation en cours). Renvoie 1, ou 0 si elle n'était plus ACTIVE.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE cards SET status = 'USED', version = version + 1 WHERE id = :id AND status = 'ACTIVE'",
+            nativeQuery = true)
+    int markUsed(@Param("id") UUID id);
 
     /** Même verrou, la carte étant désignée par l'empreinte de son PAN (autorisation). */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
