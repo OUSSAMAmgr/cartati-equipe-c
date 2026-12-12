@@ -1,5 +1,6 @@
 package com.cartati.issuer.crypto;
 
+import java.time.Duration;
 import java.util.Base64;
 
 import com.cartati.issuer.config.IssuerProperties;
@@ -14,7 +15,7 @@ final class CryptoTestSupport {
 
     static IssuerProperties properties(String aesKey, String hmacKey) {
         return new IssuerProperties("453210", 3, new IssuerProperties.Limits(500000, 2000000, 2000000, 5000000),
-                new IssuerProperties.Crypto(aesKey, hmacKey));
+                new IssuerProperties.Crypto(aesKey, hmacKey), new IssuerProperties.Otp(Duration.ofMinutes(5), 3));
     }
 
     static IssuerProperties properties() {
