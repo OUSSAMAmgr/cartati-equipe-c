@@ -147,6 +147,25 @@ public class LedgerWriter {
         }
     }
 
+    /**
+     * Capture d'une autorisation : mouvement CAPTURE (montant capturé) et, si la capture est partielle, RELEASE du
+     * reliquat (clés : transactionId, uniques), puis UPDATE conditionnel du compte qui consomme toute la provision.
+     * Rejoint la transaction de l'appelant (qui tient le verrou du transactionId).
+     */
+    @Transactional
+    public void capture(UUID accountId, Money held, Money captured, UUID transactionId) {
+        Money released = held.minus(captured);
+        ledgerRepository.saveAndFlush(LedgerEntry.record(accountId, LedgerEntryType.CAPTURE, captured, transactionId,
+                transactionId));
+        if (released.isPositive()) {
+            ledgerRepository.saveAndFlush(LedgerEntry.record(accountId, LedgerEntryType.RELEASE, released,
+                    transactionId, transactionId));
+        }
+        if (accountRepository.capture(accountId, held.toCents(), released.toCents()) != 1) {
+            throw new IllegalStateException("Provision absente du compte pour la transaction " + transactionId);
+        }
+    }
+
     @Transactional(readOnly = true)
     public Optional<LedgerEntry> find(UUID operationId, LedgerEntryType type) {
         return ledgerRepository.findByOperationIdAndType(operationId, type);

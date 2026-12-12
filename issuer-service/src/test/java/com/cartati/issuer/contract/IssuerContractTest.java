@@ -144,6 +144,18 @@ class IssuerContractTest extends PostgresIntegrationTest {
         }
     }
 
+    @Test
+    void captures_follow_the_contract() throws Exception {
+        UUID tx = UUID.randomUUID();
+        authorize(tx, IssuerFixtures.authorizationBody(tx, fixtures.cardWithBalance(10_000), 1_000, "POS"))
+                .andExpect(status().isOk());
+        fixtures.capture(tx, 2_000).andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(ISSUER));
+        fixtures.capture(tx, 800).andExpect(status().isOk()).andExpect(openApi().isValid(ISSUER));
+        fixtures.capture(tx, 800).andExpect(status().isOk()).andExpect(openApi().isValid(ISSUER));
+        fixtures.capture(tx, 900).andExpect(status().isConflict()).andExpect(openApi().isValid(ISSUER));
+        fixtures.capture(UUID.randomUUID(), 800).andExpect(status().isNotFound()).andExpect(openApi().isValid(ISSUER));
+    }
+
     private ResultActions verify(UUID tx, String otp) throws Exception {
         return mvc.perform(post("/api/issuer/otp/verify").with(service()).header("X-Transaction-Id", tx.toString())
                 .contentType(MediaType.APPLICATION_JSON)
