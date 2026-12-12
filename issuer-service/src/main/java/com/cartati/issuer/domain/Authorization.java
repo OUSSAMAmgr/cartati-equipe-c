@@ -16,6 +16,7 @@ import jakarta.persistence.Version;
 import com.cartati.commons.money.Money;
 import com.cartati.commons.transaction.RefusalCode;
 import com.cartati.commons.transaction.TransactionStatus;
+import com.cartati.issuer.exception.AmountAboveAuthorizedException;
 
 /**
  * Décision d'autorisation de l'émetteur, identifiée par le {@code transactionId} généré par l'acquéreur (clé
@@ -76,6 +77,15 @@ public class Authorization {
 
     @Column(name = "authorization_code", length = 6)
     private String authorizationCode;
+
+    @Column(name = "captured_amount", nullable = false)
+    private long capturedAmount;
+
+    @Column(name = "refunded_amount", nullable = false)
+    private long refundedAmount;
+
+    @Column(name = "captured_at")
+    private Instant capturedAt;
 
     @Column(name = "requested_at", nullable = false, updatable = false)
     private Instant requestedAt;
@@ -162,6 +172,32 @@ public class Authorization {
         respondedAt = now.truncatedTo(ChronoUnit.MICROS);
     }
 
+    /**
+     * Capture : AUTORISEE → CAPTUREE, pour un montant inférieur ou égal au montant autorisé (une seule capture).
+     * La provision est consommée et le reliquat libéré par l'appelant, dans la même transaction.
+     *
+     * @return le reliquat de provision à libérer (éventuellement zéro)
+     */
+    public Money capture(Money captured, Instant now) {
+        Objects.requireNonNull(captured, "captured");
+        if (!captured.isPositive()) {
+            throw new IllegalArgumentException("Le montant capturé est strictement positif");
+        }
+        if (captured.isGreaterThan(getAmount())) {
+            throw new AmountAboveAuthorizedException("Capture de " + captured + " MAD refusée : seuls "
+                    + getAmount() + " MAD ont été autorisés");
+        }
+        status = status.transitionTo(TransactionStatus.CAPTUREE);
+        capturedAmount = captured.toCents();
+        capturedAt = now.truncatedTo(ChronoUnit.MICROS);
+        return getAmount().minus(captured);
+    }
+
+    /** Vrai si la transaction a été capturée (CAPTUREE, ou REMBOURSEE ensuite). */
+    public boolean isCaptured() {
+        return capturedAt != null;
+    }
+
     /** Paiement en ligne : reste EN_ATTENTE jusqu'à la vérification de l'OTP (aucune provision posée). */
     public void awaitOtp(Instant now) {
         if (status != TransactionStatus.EN_ATTENTE) {
@@ -234,6 +270,18 @@ public class Authorization {
 
     public String getAuthorizationCode() {
         return authorizationCode;
+    }
+
+    public Money getCapturedAmount() {
+        return Money.ofCents(capturedAmount);
+    }
+
+    public Money getRefundedAmount() {
+        return Money.ofCents(refundedAmount);
+    }
+
+    public Instant getCapturedAt() {
+        return capturedAt;
     }
 
     public Instant getRequestedAt() {

@@ -15,7 +15,7 @@ Ports : issuer-service 8085
 
 ## Contrats d'API (épinglés)
 Les contrats vivent uniquement dans `cartati-socle/contracts/` ; ce dépôt n'en garde **aucune copie**.
-La version utilisée est épinglée dans `contracts.version` (actuellement `contracts-v1.2.0`).
+La version utilisée est épinglée dans `contracts.version` (actuellement `contracts-v1.3.0`).
 ```bash
 scripts/fetch-contracts.sh            # copie les specs du tag épinglé dans target/contracts/ (non versionné)
 scripts/fetch-contracts.sh contracts-v1.1.0   # essayer une autre version avant de changer l'épinglage
@@ -186,6 +186,17 @@ Chaque issue, doublon compris, publie l'accusé `PaymentStatusChanged` (`source:
 `payment.status`, dans la transaction du reversal. Kafka : idempotent par `eventId` (`processed_events`) ; seuls
 les messages dont `issuerId` = `cartati.issuer.issuer-id` (`BANK_C`) sont traités ; message illisible → DLT.
 Test de course autorisation/reversal simultanés : `ReversalConcurrencyIntegrationTest`.
+L'annulation par le commerçant (L13) passe par la même voie HTTP, motif `MERCHANT_CANCEL`.
+
+### Capture (`POST /api/issuer/captures`, rôle SERVICE, L13)
+Sous le verrou du `transactionId` (`CaptureService`) : AUTORISEE → CAPTUREE, montant ≤ autorisé (sinon 422
+`MONTANT_SUPERIEUR_AUTORISE`), une seule capture. Ledger CAPTURE (montant capturé) + RELEASE du reliquat
+(capture partielle), puis un seul `UPDATE accounts SET held = held - :autorisé, available = available + :reliquat
+WHERE held >= :autorisé`. La carte n'est pas relue : bloquée, expirée ou close depuis, l'autorisation reste
+capturable. Déjà capturée : même montant → réponse rejouée (`Idempotent-Replayed`), autre montant → 409
+`IDEMPOTENCY_CONFLICT` ; autre statut → 409 `TRANSITION_INTERDITE` ; inconnue → 404. Colonnes `captured_amount`,
+`refunded_amount`, `captured_at` (V8, CHECK capturé ≤ autorisé, remboursé ≤ capturé). Tests :
+`CaptureIntegrationTest`, `CaptureConcurrencyIntegrationTest` (8 captures simultanées, capture contre annulation).
 
 ### Kafka (contrat `events.yaml`)
 - Outbox transactionnelle et consommateurs idempotents de `cartati-commons` (tables `outbox_events`,
