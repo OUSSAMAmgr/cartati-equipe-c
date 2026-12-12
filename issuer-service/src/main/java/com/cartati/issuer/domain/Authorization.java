@@ -16,7 +16,9 @@ import jakarta.persistence.Version;
 import com.cartati.commons.money.Money;
 import com.cartati.commons.transaction.RefusalCode;
 import com.cartati.commons.transaction.TransactionStatus;
+import com.cartati.commons.transaction.IllegalTransitionException;
 import com.cartati.issuer.exception.AmountAboveAuthorizedException;
+import com.cartati.issuer.exception.RefundExceedsCapturedException;
 
 /**
  * Décision d'autorisation de l'émetteur, identifiée par le {@code transactionId} généré par l'acquéreur (clé
@@ -191,6 +193,31 @@ public class Authorization {
         capturedAmount = captured.toCents();
         capturedAt = now.truncatedTo(ChronoUnit.MICROS);
         return getAmount().minus(captured);
+    }
+
+    /**
+     * Remboursement de {@code refund} : la somme des remboursements reste ≤ montant capturé (sinon 422
+     * REMBOURSEMENT_EXCESSIF). Total atteint : CAPTUREE → REMBOURSEE ; partiel : reste CAPTUREE. L'appelant tient
+     * le verrou du transactionId et crédite le compte dans la même transaction.
+     */
+    public void refund(Money refund, Instant now) {
+        Objects.requireNonNull(refund, "refund");
+        if (!refund.isPositive()) {
+            throw new IllegalArgumentException("Le montant remboursé est strictement positif");
+        }
+        if (status != TransactionStatus.CAPTUREE && status != TransactionStatus.REMBOURSEE) {
+            throw new IllegalTransitionException(status, TransactionStatus.REMBOURSEE);
+        }
+        Money total = getRefundedAmount().plus(refund);
+        if (total.isGreaterThan(getCapturedAmount())) {
+            throw new RefundExceedsCapturedException("Remboursement de " + refund + " MAD refusé : déjà "
+                    + getRefundedAmount() + " MAD remboursés sur " + getCapturedAmount() + " MAD capturés");
+        }
+        refundedAmount = total.toCents();
+        if (refundedAmount == capturedAmount) {
+            status = status.transitionTo(TransactionStatus.REMBOURSEE);
+        }
+        respondedAt = now.truncatedTo(ChronoUnit.MICROS);
     }
 
     /** Vrai si la transaction a été capturée (CAPTUREE, ou REMBOURSEE ensuite). */
