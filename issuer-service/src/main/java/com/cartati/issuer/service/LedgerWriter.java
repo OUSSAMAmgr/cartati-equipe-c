@@ -166,6 +166,19 @@ public class LedgerWriter {
         }
     }
 
+    /**
+     * Remboursement : mouvement REFUND (clé : refundId, unique) puis crédit du compte ouvert. Rejoint la
+     * transaction de l'appelant (qui tient le verrou du transactionId).
+     */
+    @Transactional
+    public void refund(UUID accountId, Money amount, UUID refundId, UUID transactionId) {
+        ledgerRepository.saveAndFlush(LedgerEntry.record(accountId, LedgerEntryType.REFUND, amount, refundId,
+                transactionId));
+        if (accountRepository.credit(accountId, amount.toCents()) != 1) {
+            throw new IllegalStateException("Compte " + accountId + " fermé : remboursement impossible");
+        }
+    }
+
     @Transactional(readOnly = true)
     public Optional<LedgerEntry> find(UUID operationId, LedgerEntryType type) {
         return ledgerRepository.findByOperationIdAndType(operationId, type);
