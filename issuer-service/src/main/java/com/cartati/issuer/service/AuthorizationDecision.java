@@ -47,11 +47,12 @@ public class AuthorizationDecision {
     }
 
     /**
-     * Contrôles de la carte, dans l'ordre du contrat : bloquée, expirée, plafond jour puis mois.
-     * Le solde n'est PAS lu ici : il est contrôlé par l'UPDATE conditionnel de {@link #provision}.
+     * Contrôles de la carte, dans l'ordre du contrat : bloquée (ou clôturée), expirée, plafond jour puis mois.
+     * Le solde n'est PAS lu ici : il est contrôlé par l'UPDATE conditionnel de {@link #provision} (c'est aussi ce
+     * qui interdit tout découvert sur une prépayée).
      */
     public Optional<RefusalCode> cardRefusal(Card card, Money amount) {
-        if (card.isBlocked()) {
+        if (card.isBlocked() || card.isClosed()) {
             return Optional.of(RefusalCode.CARTE_BLOQUEE);
         }
         ZonedDateTime now = clock.instant().atZone(ZoneOffset.UTC);

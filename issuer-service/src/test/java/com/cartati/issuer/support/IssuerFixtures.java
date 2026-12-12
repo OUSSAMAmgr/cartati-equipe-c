@@ -11,6 +11,7 @@ import java.util.UUID;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -45,6 +46,45 @@ public final class IssuerFixtures {
         return cardWithBalance(balance, null, null);
     }
 
+    /** Porteur ouvert par l'agent : son identifiant, son compte courant et son utilisateur. */
+    public record Holder(UUID cardholderId, UUID currentAccountId, UUID userId) {
+    }
+
+    /** Porteur avec un compte courant crédité de {@code balance} centimes. */
+    public Holder holder(long balance) throws Exception {
+        UUID userId = UUID.randomUUID();
+        String body = mvc.perform(post("/api/issuer/cardholders").with(agent()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"userId\":\"" + userId + "\",\"firstName\":\"Yasmine\",\"lastName\":\"Berrada\"}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode created = json(body);
+        Holder holder = new Holder(UUID.fromString(created.get("id").asText()),
+                UUID.fromString(created.at("/accounts/0/id").asText()), userId);
+        if (balance > 0) {
+            deposit(holder.currentAccountId(), balance);
+        }
+        return holder;
+    }
+
+    /** Prépayée émise par l'agent pour ce porteur (niveau KYC donné, ou BASIC si null). */
+    public IssuedCard prepaid(Holder holder, String kycLevel) throws Exception {
+        String kyc = kycLevel == null ? "" : ",\"kycLevel\":\"" + kycLevel + "\"";
+        String body = mvc.perform(post("/api/issuer/cards/prepaid").with(agent()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cardholderId\":\"" + holder.cardholderId() + "\"" + kyc + "}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return issuedCard(json(body), holder.userId());
+    }
+
+    /** Recharge par l'appelant donné ({@code sourceAccountId} null : espèces). */
+    public ResultActions topUp(UUID cardId, UUID topupId, long amount, UUID sourceAccountId,
+                               RequestPostProcessor caller) throws Exception {
+        String source = sourceAccountId == null ? "" : ",\"sourceAccountId\":\"" + sourceAccountId + "\"";
+        return mvc.perform(post("/api/issuer/cards/" + cardId + "/topups").with(caller)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"topupId\":\"" + topupId + "\",\"amount\":" + amount + source + "}"));
+    }
+
     public UUID openAccount(UUID userId) throws Exception {
         String body = mvc.perform(post("/api/issuer/cardholders").with(agent()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"userId\":\"" + userId + "\",\"firstName\":\"Salma\",\"lastName\":\"Alaoui\"}"))
@@ -66,8 +106,12 @@ public final class IssuerFixtures {
                         .content("{\"accountId\":\"" + accountId + "\"" + limits + "}"))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
-        JsonNode issued = json(body);
-        return new IssuedCard(UUID.fromString(issued.at("/card/id").asText()), accountId, userId,
+        return issuedCard(json(body), userId);
+    }
+
+    private static IssuedCard issuedCard(JsonNode issued, UUID userId) {
+        return new IssuedCard(UUID.fromString(issued.at("/card/id").asText()),
+                UUID.fromString(issued.at("/card/accountId").asText()), userId,
                 issued.get("pan").asText(), issued.get("cvv").asText(), issued.at("/card/expiryMonth").asInt(),
                 issued.at("/card/expiryYear").asInt());
     }

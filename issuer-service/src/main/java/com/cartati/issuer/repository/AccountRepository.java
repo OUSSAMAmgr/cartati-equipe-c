@@ -19,10 +19,41 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
     List<Account> findByCardholderIdOrderByCreatedAt(UUID cardholderId);
 
-    /** Crédit du disponible (versement, remboursement, recharge). Renvoie 1, ou 0 si le compte n'existe pas. */
+    /** Crédit du disponible d'un compte ouvert (versement, remboursement). Renvoie 1, ou 0 (inconnu ou clôturé). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query(value = "UPDATE accounts SET available = available + :amount WHERE id = :id", nativeQuery = true)
+    @Query(value = "UPDATE accounts SET available = available + :amount WHERE id = :id AND status = 'OPEN'",
+            nativeQuery = true)
     int credit(@Param("id") UUID id, @Param("amount") long amount);
+
+    /**
+     * Débit du disponible d'un compte ouvert (compte courant qui finance une recharge), SEULEMENT si le disponible
+     * suffit : contrôle et écriture en une instruction. Renvoie 1, ou 0 (solde insuffisant, compte clôturé).
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE accounts SET available = available - :amount "
+            + "WHERE id = :id AND status = 'OPEN' AND available >= :amount", nativeQuery = true)
+    int debit(@Param("id") UUID id, @Param("amount") long amount);
+
+    /**
+     * Recharge d'une prépayée : crédit SEULEMENT si le compte est une prépayée ouverte et si le solde total
+     * (disponible + provisions) reste sous le plafond KYC. Une recharge et un paiement simultanés touchent la
+     * même ligne : PostgreSQL les applique l'un après l'autre sous le verrou de ligne, aucun ne se perd.
+     * Renvoie 1, ou 0 (plafond dépassé, compte clôturé, pas une prépayée).
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE accounts SET available = available + :amount "
+            + "WHERE id = :id AND account_type = 'PREPAID' AND status = 'OPEN' "
+            + "AND available + held + :amount <= max_balance", nativeQuery = true)
+    int topUp(@Param("id") UUID id, @Param("amount") long amount);
+
+    /**
+     * Nouveau niveau KYC d'une prépayée ouverte, refusé (0) si le solde actuel dépasse déjà le nouveau plafond.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE accounts SET kyc_level = :level, max_balance = :ceiling "
+            + "WHERE id = :id AND account_type = 'PREPAID' AND status = 'OPEN' AND available + held <= :ceiling",
+            nativeQuery = true)
+    int changeKyc(@Param("id") UUID id, @Param("level") String level, @Param("ceiling") long ceiling);
 
     /**
      * Pose d'une provision : le disponible baisse et la provision monte, SEULEMENT si le disponible suffit.
@@ -32,7 +63,7 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = "UPDATE accounts SET available = available - :amount, held = held + :amount "
-            + "WHERE id = :id AND available >= :amount", nativeQuery = true)
+            + "WHERE id = :id AND status = 'OPEN' AND available >= :amount", nativeQuery = true)
     int hold(@Param("id") UUID id, @Param("amount") long amount);
 
     /**

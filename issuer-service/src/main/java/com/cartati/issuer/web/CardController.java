@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,11 +17,17 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.cartati.issuer.dto.BlockCardRequest;
+import com.cartati.issuer.dto.CardClosureResponse;
 import com.cartati.issuer.dto.CardLimitsRequest;
 import com.cartati.issuer.dto.CardResponse;
+import com.cartati.issuer.dto.CloseCardRequest;
 import com.cartati.issuer.dto.IssueCardRequest;
+import com.cartati.issuer.dto.IssuePrepaidCardRequest;
 import com.cartati.issuer.dto.IssuedCardResponse;
+import com.cartati.issuer.dto.TopupRequest;
+import com.cartati.issuer.dto.TopupResponse;
 import com.cartati.issuer.service.CardService;
+import com.cartati.issuer.service.PrepaidService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -32,16 +39,50 @@ import jakarta.validation.Valid;
 public class CardController {
 
     private final CardService cardService;
+    private final PrepaidService prepaidService;
 
-    public CardController(CardService cardService) {
+    public CardController(CardService cardService, PrepaidService prepaidService) {
         this.cardService = cardService;
+        this.prepaidService = prepaidService;
     }
 
     @PostMapping("/cards")
     @PreAuthorize("hasAnyRole('ADMIN', 'AGENT')")
     @Operation(summary = "Émettre une carte classique : seule réponse contenant le PAN complet et le CVV (no-store)")
     public ResponseEntity<IssuedCardResponse> issue(@Valid @RequestBody IssueCardRequest request) {
-        IssuedCardResponse issued = cardService.issueClassic(request);
+        return issued(cardService.issueClassic(request));
+    }
+
+    @PostMapping("/cards/prepaid")
+    @PreAuthorize("hasAnyRole('ADMIN', 'AGENT')")
+    @Operation(summary = "Émettre une prépayée (compte PREPAID vide, plafond selon le KYC) : PAN et CVV une seule fois")
+    public ResponseEntity<IssuedCardResponse> issuePrepaid(@Valid @RequestBody IssuePrepaidCardRequest request) {
+        return issued(cardService.issuePrepaid(request));
+    }
+
+    @PostMapping("/cards/{id}/topups")
+    @PreAuthorize("hasAnyRole('ADMIN', 'AGENT', 'CLIENT')")
+    @Operation(summary = "Recharger une prépayée (espèces au guichet ou depuis un compte courant), idempotent sur "
+            + "topupId (201, puis 200 + Idempotent-Replayed) ; 422 PLAFOND_KYC_DEPASSE")
+    public ResponseEntity<TopupResponse> topUp(@PathVariable UUID id, @Valid @RequestBody TopupRequest request) {
+        PrepaidService.Result result = prepaidService.topUp(id, request);
+        if (result.replayed()) {
+            return ResponseEntity.status(HttpStatus.OK).header(AccountController.IDEMPOTENT_REPLAYED, "true")
+                    .body(result.response());
+        }
+        return ResponseEntity.created(URI.create("/api/issuer/accounts/" + result.response().accountId() + "/ledger"))
+                .body(result.response());
+    }
+
+    @PostMapping("/cards/{id}/close")
+    @PreAuthorize("hasAnyRole('ADMIN', 'AGENT', 'CLIENT')")
+    @Operation(summary = "Clôturer une prépayée (solde remboursé sur un compte courant) ; idempotent ; "
+            + "409 PROVISIONS_EN_COURS")
+    public CardClosureResponse close(@PathVariable UUID id, @RequestBody(required = false) CloseCardRequest request) {
+        return cardService.close(id, request);
+    }
+
+    private static ResponseEntity<IssuedCardResponse> issued(IssuedCardResponse issued) {
         return ResponseEntity.created(URI.create("/api/issuer/cards/" + issued.card().id()))
                 .cacheControl(CacheControl.noStore())
                 .body(issued);

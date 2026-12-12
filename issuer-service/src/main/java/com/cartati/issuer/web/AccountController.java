@@ -11,6 +11,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -19,10 +20,12 @@ import org.springframework.web.bind.annotation.RestController;
 import com.cartati.issuer.dto.AccountResponse;
 import com.cartati.issuer.dto.DepositRequest;
 import com.cartati.issuer.dto.DepositResponse;
+import com.cartati.issuer.dto.KycRequest;
 import com.cartati.issuer.dto.LedgerEntryResponse;
 import com.cartati.issuer.dto.PageResponse;
 import com.cartati.issuer.service.CardholderService;
 import com.cartati.issuer.service.DepositService;
+import com.cartati.issuer.service.PrepaidService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -38,10 +41,21 @@ public class AccountController {
 
     private final CardholderService cardholderService;
     private final DepositService depositService;
+    private final PrepaidService prepaidService;
 
-    public AccountController(CardholderService cardholderService, DepositService depositService) {
+    public AccountController(CardholderService cardholderService, DepositService depositService,
+                             PrepaidService prepaidService) {
         this.cardholderService = cardholderService;
         this.depositService = depositService;
+        this.prepaidService = prepaidService;
+    }
+
+    @PutMapping("/{id}/kyc")
+    @PreAuthorize("hasAnyRole('ADMIN', 'AGENT')")
+    @Operation(summary = "Niveau KYC d'un compte prépayé (fixe le plafond de solde) ; 422 PLAFOND_KYC_DEPASSE si le "
+            + "solde dépasse déjà le nouveau plafond")
+    public AccountResponse changeKyc(@PathVariable UUID id, @Valid @RequestBody KycRequest request) {
+        return prepaidService.changeKyc(id, request);
     }
 
     @GetMapping("/{id}")
