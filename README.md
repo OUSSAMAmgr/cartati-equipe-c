@@ -15,13 +15,14 @@ Ports : issuer-service 8085
 
 ## Contrats d'API (épinglés)
 Les contrats vivent uniquement dans `cartati-socle/contracts/` ; ce dépôt n'en garde **aucune copie**.
-La version utilisée est épinglée dans `contracts.version` (actuellement `contracts-v1.1.0`).
+La version utilisée est épinglée dans `contracts.version` (actuellement `contracts-v1.2.0`).
 ```bash
 scripts/fetch-contracts.sh            # copie les specs du tag épinglé dans target/contracts/ (non versionné)
 scripts/fetch-contracts.sh contracts-v1.1.0   # essayer une autre version avant de changer l'épinglage
 ```
 - Source : `../cartati-socle` (ou `CARTATI_SOCLE_DIR`) ; en CI, `CARTATI_SOCLE_GIT` (URL du dépôt).
-- Ce dépôt **fournit** `issuer.yaml` et **consomme** `token.yaml` (provisioning du portefeuille).
+- Ce dépôt **fournit** `issuer.yaml` et **consomme** `token.yaml` (provisioning du portefeuille) ; il lit
+  `payment.reversal` et publie sur `payment.status` (`events.yaml`).
 - Changer un contrat = Pull Request sur `cartati-socle` + nouveau tag, puis mise à jour de `contracts.version`.
 - `mvn verify` (lancé à la racine) récupère lui-même les specs du tag épinglé (profil Maven `fetch-contracts`,
   `-Dcontracts.fetch.skip=true` pour s'en passer).
@@ -126,6 +127,13 @@ porteur, comptes et cartes (ressource d'un autre porteur : 404, pas d'énumérat
   stocké, seulement HMAC(PAN, CVV).
 - Les deux clés (32 octets base64, `openssl rand -base64 32`) sont **obligatoires** : sans elles le service
   refuse de démarrer. Dans l'environnement commun : `cartati-socle/infra/.env`.
+
+### Kafka (contrat `events.yaml`)
+- Outbox transactionnelle et consommateurs idempotents de `cartati-commons` (tables `outbox_events`,
+  `processed_events`, migration V5) ; topics `payment.reversal` et `payment.status` déclarés avec leur `.DLT`.
+- Local : Kafka du socle (`localhost:9092`) ; Compose : `SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:19092`.
+- Tests : sans Kafka par défaut (relais coupé, consommateurs arrêtés) ; `KafkaIntegrationTest` démarre un vrai
+  Kafka (Testcontainers, `apache/kafka:3.9.1`).
 
 ### JWT sans le socle complet
 Le service valide les JWT de user-service (cartati-commons) en lisant son JWKS
