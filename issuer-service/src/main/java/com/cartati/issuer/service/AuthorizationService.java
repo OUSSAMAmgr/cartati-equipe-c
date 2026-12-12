@@ -20,6 +20,8 @@ import com.cartati.commons.transaction.RefusalCode;
 import com.cartati.issuer.crypto.CardDigests;
 import com.cartati.issuer.domain.Authorization;
 import com.cartati.issuer.domain.Card;
+import com.cartati.issuer.domain.Channel;
+import com.cartati.issuer.domain.OtpChallenge;
 import com.cartati.issuer.dto.CardData;
 import com.cartati.issuer.dto.IssuerAuthorizationRequest;
 import com.cartati.issuer.dto.IssuerAuthorizationResponse;
@@ -29,6 +31,7 @@ import com.cartati.issuer.exception.TransactionNotFoundException;
 import com.cartati.issuer.mapper.AuthorizationMapper;
 import com.cartati.issuer.repository.AuthorizationRepository;
 import com.cartati.issuer.repository.CardRepository;
+import com.cartati.issuer.repository.OtpChallengeRepository;
 import com.cartati.issuer.repository.ReversalTombstoneRepository;
 import com.cartati.issuer.repository.TransactionLock;
 
@@ -39,7 +42,9 @@ import com.cartati.issuer.repository.TransactionLock;
  *   <li>décision déjà prise : elle est rejouée (même réponse, aucun nouveau débit) ;</li>
  *   <li>pierre tombale (reversal arrivé avant) : REFUSEE sans débit ;</li>
  *   <li>carte inconnue : 404 CARTE_INCONNUE ; données de carte fausses (CVV, expiration) : FRAUDE_SUSPECTEE ;</li>
- *   <li>carte bloquée, expirée, plafonds, puis provision atomique (voir {@link AuthorizationDecision}).</li>
+ *   <li>carte bloquée, expirée, plafonds, puis provision atomique (voir {@link AuthorizationDecision}) ;</li>
+ *   <li>paiement en ligne (ECOMMERCE) : si les contrôles de la carte passent, EN_ATTENTE OTP_REQUIRED, sans
+ *       provision ; la décision est prise à la vérification de l'OTP ({@link OtpService}).</li>
  * </ol>
  * Le PAN clair ne sert qu'à calculer son empreinte et sa forme masquée ; il n'est ni stocké ni journalisé.
  */
@@ -52,21 +57,26 @@ public class AuthorizationService {
     private final AuthorizationRepository authorizationRepository;
     private final CardRepository cardRepository;
     private final ReversalTombstoneRepository tombstoneRepository;
+    private final OtpChallengeRepository challengeRepository;
     private final TransactionLock transactionLock;
     private final AuthorizationDecision decision;
+    private final OtpService otpService;
     private final CardDigests digests;
     private final AuthorizationMapper mapper;
     private final Clock clock;
 
     public AuthorizationService(AuthorizationRepository authorizationRepository, CardRepository cardRepository,
-                                ReversalTombstoneRepository tombstoneRepository, TransactionLock transactionLock,
-                                AuthorizationDecision decision, CardDigests digests, AuthorizationMapper mapper,
-                                Clock clock) {
+                                ReversalTombstoneRepository tombstoneRepository,
+                                OtpChallengeRepository challengeRepository, TransactionLock transactionLock,
+                                AuthorizationDecision decision, OtpService otpService, CardDigests digests,
+                                AuthorizationMapper mapper, Clock clock) {
         this.authorizationRepository = authorizationRepository;
         this.cardRepository = cardRepository;
         this.tombstoneRepository = tombstoneRepository;
+        this.challengeRepository = challengeRepository;
         this.transactionLock = transactionLock;
         this.decision = decision;
+        this.otpService = otpService;
         this.digests = digests;
         this.mapper = mapper;
         this.clock = clock;
@@ -94,26 +104,49 @@ public class AuthorizationService {
             authorizationRepository.saveAndFlush(refused);
             log.warn("Autorisation {} refusée : un reversal a déjà été reçu (pierre tombale), aucun débit",
                     transactionId);
-            return new Result(mapper.toResponse(refused), false);
+            return new Result(mapper.toResponse(refused, null), false);
         }
 
         Card card = cardRepository.findByPanHashForUpdate(panHash).orElseThrow(CardNotFoundException::new);
         Authorization authorization = Authorization.create(described, card, clock.instant());
-        Optional<RefusalCode> credentials = credentialsRefusal(card, request.card());
-        if (credentials.isPresent()) {
-            authorization.refuse(credentials.get(), clock.instant());
+        Optional<RefusalCode> refusal = credentialsRefusal(card, request.card());
+        if (refusal.isEmpty() && request.channel() == Channel.ECOMMERCE) {
+            refusal = decision.cardRefusal(card, authorization.getAmount());
+            if (refusal.isEmpty()) {
+                return awaitOtp(authorization, card);
+            }
+        }
+        if (refusal.isPresent()) {
+            authorization.refuse(refusal.get(), clock.instant());
         } else {
             decision.provision(authorization, card);
         }
         authorizationRepository.saveAndFlush(authorization);
         logDecision(authorization);
-        return new Result(mapper.toResponse(authorization), false);
+        return new Result(mapper.toResponse(authorization, null), false);
     }
 
     /** Dernier état connu (le switch le consulte après une réponse perdue). */
     public IssuerAuthorizationResponse findByTransactionId(UUID transactionId) {
-        return authorizationRepository.findById(transactionId).map(mapper::toResponse)
+        return authorizationRepository.findById(transactionId).map(this::toResponse)
                 .orElseThrow(TransactionNotFoundException::new);
+    }
+
+    /** Contrôles passés : aucune provision avant l'OTP ; le premier code part dans la boîte SMS du porteur. */
+    private Result awaitOtp(Authorization authorization, Card card) {
+        authorization.awaitOtp(clock.instant());
+        authorizationRepository.saveAndFlush(authorization);
+        OtpChallenge challenge = otpService.open(authorization, card);
+        log.info("Autorisation {} : EN_ATTENTE (OTP_REQUIRED) pour {} MAD, carte {}, commerçant {}",
+                authorization.getTransactionId(), authorization.getAmount(), authorization.getMaskedPan(),
+                authorization.getMerchantId());
+        return new Result(mapper.toResponse(authorization, challenge), false);
+    }
+
+    private IssuerAuthorizationResponse toResponse(Authorization authorization) {
+        OtpChallenge challenge = authorization.isAwaitingOtp()
+                ? challengeRepository.findById(authorization.getTransactionId()).orElse(null) : null;
+        return mapper.toResponse(authorization, challenge);
     }
 
     private Result replay(Authorization authorization, String requestHash) {
@@ -122,7 +155,7 @@ public class AuthorizationService {
         }
         log.info("Autorisation {} déjà décidée ({}) : réponse rejouée", authorization.getTransactionId(),
                 authorization.getStatus());
-        return new Result(mapper.toResponse(authorization), true);
+        return new Result(toResponse(authorization), true);
     }
 
     /**
