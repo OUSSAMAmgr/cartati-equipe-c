@@ -15,11 +15,13 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 
 import com.cartati.commons.money.Money;
+import com.cartati.issuer.exception.CardClosedException;
 import com.cartati.issuer.exception.DefinitiveOppositionException;
 import com.cartati.issuer.exception.InvalidLimitsException;
+import com.cartati.issuer.exception.UnsupportedCardOperationException;
 
 /**
- * Carte émise. Le PAN complet n'est présent que chiffré ({@code panEncrypted}) ; l'entité n'expose ni le PAN ni
+ * Carte émise (classique ou prépayée). Le PAN complet n'est présent que chiffré ({@code panEncrypted}) ; l'entité n'expose ni le PAN ni
  * le CVV. Règles métier (opposition, plafonds, expiration) portées ici ; {@code @Version} protège les
  * modifications concurrentes (deux changements de plafonds simultanés : le second reçoit 409).
  */
@@ -78,6 +80,9 @@ public class Card {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    @Column(name = "closed_at")
+    private Instant closedAt;
+
     @Version
     private Long version;
 
@@ -91,12 +96,23 @@ public class Card {
 
     public static Card issueClassic(UUID accountId, UUID cardholderId, ProtectedPan pan, YearMonth expiry,
                                     Money dailyLimit, Money monthlyLimit) {
+        return issue(CardType.CLASSIC, accountId, cardholderId, pan, expiry, dailyLimit, monthlyLimit);
+    }
+
+    /** Prépayée : la carte débite son propre compte PREPAID (pas de découvert : la provision exige le disponible). */
+    public static Card issuePrepaid(UUID prepaidAccountId, UUID cardholderId, ProtectedPan pan, YearMonth expiry,
+                                    Money dailyLimit, Money monthlyLimit) {
+        return issue(CardType.PREPAID, prepaidAccountId, cardholderId, pan, expiry, dailyLimit, monthlyLimit);
+    }
+
+    private static Card issue(CardType type, UUID accountId, UUID cardholderId, ProtectedPan pan, YearMonth expiry,
+                              Money dailyLimit, Money monthlyLimit) {
         validateLimits(dailyLimit, monthlyLimit);
         Card card = new Card();
         card.id = UUID.randomUUID();
         card.accountId = Objects.requireNonNull(accountId);
         card.cardholderId = Objects.requireNonNull(cardholderId);
-        card.type = CardType.CLASSIC;
+        card.type = type;
         card.panEncrypted = pan.encrypted().clone();
         card.panHash = pan.hash();
         card.maskedPan = pan.masked();
@@ -116,6 +132,7 @@ public class Card {
      */
     public void block(BlockReason reason, Instant now) {
         Objects.requireNonNull(reason, "reason");
+        requireNotClosed();
         if (status == CardStatus.BLOCKED && (blockReason.isDefinitive() || !reason.isDefinitive())) {
             return;
         }
@@ -126,6 +143,7 @@ public class Card {
 
     /** Levée d'un blocage temporaire. Une opposition (perte, vol) est définitive : 409 OPPOSITION_DEFINITIVE. */
     public void unblock() {
+        requireNotClosed();
         if (status == CardStatus.ACTIVE) {
             return;
         }
@@ -139,6 +157,7 @@ public class Card {
 
     /** Nouveaux plafonds : positifs, journalier ≤ mensuel, et dans les maximums de la banque. */
     public void changeLimits(Money daily, Money monthly, Money maxDaily, Money maxMonthly) {
+        requireNotClosed();
         validateLimits(daily, monthly);
         if (daily.isGreaterThan(maxDaily) || monthly.isGreaterThan(maxMonthly)) {
             throw new InvalidLimitsException("Plafonds au-delà du maximum autorisé par la banque ("
@@ -146,6 +165,31 @@ public class Card {
         }
         dailyLimit = daily.toCents();
         monthlyLimit = monthly.toCents();
+    }
+
+    /**
+     * Clôture définitive (prépayée dont le solde est remboursé). Possible depuis ACTIVE ou BLOCKED : une prépayée
+     * volée se clôture pour récupérer son argent. Le remboursement du solde est fait par l'appelant, dans la même
+     * transaction.
+     */
+    public void close(Instant now) {
+        requireNotClosed();
+        if (type == CardType.CLASSIC) {
+            throw new UnsupportedCardOperationException(
+                    "Une carte classique ne se clôture pas : la bloquer ou la mettre en opposition");
+        }
+        status = CardStatus.CLOSED;
+        closedAt = now.truncatedTo(ChronoUnit.MICROS);
+    }
+
+    public boolean isClosed() {
+        return status == CardStatus.CLOSED;
+    }
+
+    private void requireNotClosed() {
+        if (status == CardStatus.CLOSED) {
+            throw new CardClosedException();
+        }
     }
 
     /** Une carte est valable jusqu'au dernier jour de son mois d'expiration inclus. */
@@ -225,6 +269,10 @@ public class Card {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public Instant getClosedAt() {
+        return closedAt;
     }
 
     /** Jamais le PAN ni ses empreintes. */

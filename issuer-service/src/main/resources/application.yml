@@ -63,6 +63,11 @@ cartati:
     otp:
       ttl: PT5M
       max-attempts: 3
+    # Prépayée : plafond de solde (disponible + provisions) par niveau KYC, en centimes
+    prepaid:
+      basic-ceiling: 200000
+      verified-ceiling: 1000000
+      full-ceiling: 5000000
     crypto:
       pan-encryption-key: ${PAN_ENCRYPTION_KEY:}
       pan-hmac-key: ${PAN_HMAC_KEY:}

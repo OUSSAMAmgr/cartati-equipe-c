@@ -1,15 +1,24 @@
 package com.cartati.issuer.service;
 
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.cartati.commons.money.Money;
+import com.cartati.issuer.domain.Account;
+import com.cartati.issuer.domain.AccountStatus;
 import com.cartati.issuer.domain.LedgerEntry;
 import com.cartati.issuer.domain.LedgerEntryType;
 import com.cartati.issuer.exception.AccountNotFoundException;
+import com.cartati.issuer.exception.CardClosedException;
+import com.cartati.issuer.exception.InsufficientFundsException;
+import com.cartati.issuer.exception.InvalidAccountException;
+import com.cartati.issuer.exception.KycCeilingExceededException;
+import com.cartati.issuer.exception.PendingHoldsException;
+import com.cartati.issuer.repository.AccountClosure;
 import com.cartati.issuer.repository.AccountRepository;
 import com.cartati.issuer.repository.LedgerEntryRepository;
 
@@ -23,10 +32,13 @@ public class LedgerWriter {
 
     private final AccountRepository accountRepository;
     private final LedgerEntryRepository ledgerRepository;
+    private final AccountClosure accountClosure;
 
-    public LedgerWriter(AccountRepository accountRepository, LedgerEntryRepository ledgerRepository) {
+    public LedgerWriter(AccountRepository accountRepository, LedgerEntryRepository ledgerRepository,
+                        AccountClosure accountClosure) {
         this.accountRepository = accountRepository;
         this.ledgerRepository = ledgerRepository;
+        this.accountClosure = accountClosure;
     }
 
     /**
@@ -36,14 +48,76 @@ public class LedgerWriter {
      */
     @Transactional
     public LedgerEntry deposit(UUID accountId, Money amount, UUID depositId) {
-        if (!accountRepository.existsById(accountId)) {
-            throw new AccountNotFoundException();
+        Account account = accountRepository.findById(accountId).orElseThrow(AccountNotFoundException::new);
+        if (!account.isOpenCurrentAccount()) {
+            // Une prépayée s'alimente par recharge (plafond KYC), jamais par versement
+            throw new InvalidAccountException("Versement possible uniquement sur un compte courant ouvert");
         }
         LedgerEntry entry = ledgerRepository.saveAndFlush(LedgerEntry.deposit(accountId, amount, depositId));
         if (accountRepository.credit(accountId, amount.toCents()) != 1) {
-            throw new AccountNotFoundException();
+            throw new InvalidAccountException("Versement possible uniquement sur un compte courant ouvert");
         }
         return entry;
+    }
+
+    /**
+     * Recharge d'une prépayée, en espèces au guichet ({@code sourceAccountId} nul) ou depuis un compte courant.
+     * Les mouvements sont insérés EN PREMIER (clé : topupId) : la même recharge traitée en parallèle échoue sur
+     * l'index unique et ne crédite qu'une fois. La prépayée est créditée AVANT le débit du compte source : toutes
+     * les opérations qui touchent les deux comptes (recharge, clôture) verrouillent la prépayée d'abord, donc
+     * pas d'interblocage. Le moindre refus (plafond, solde source) annule toute la transaction.
+     */
+    @Transactional
+    public LedgerEntry topUp(UUID prepaidAccountId, Money amount, UUID topupId, UUID sourceAccountId) {
+        LedgerEntry entry = ledgerRepository.saveAndFlush(
+                LedgerEntry.record(prepaidAccountId, LedgerEntryType.TOPUP, amount, topupId, null));
+        if (accountRepository.topUp(prepaidAccountId, amount.toCents()) != 1) {
+            throw topUpRefusal(prepaidAccountId, amount);
+        }
+        if (sourceAccountId != null) {
+            ledgerRepository.saveAndFlush(
+                    LedgerEntry.record(sourceAccountId, LedgerEntryType.TRANSFER_OUT, amount, topupId, null));
+            if (accountRepository.debit(sourceAccountId, amount.toCents()) != 1) {
+                throw new InsufficientFundsException();
+            }
+        }
+        return entry;
+    }
+
+    /**
+     * Clôture d'une prépayée : solde vidé et compte CLOSED en une instruction, puis le montant vidé est viré sur
+     * le compte courant {@code refundAccountId} (TRANSFER_OUT / TRANSFER_IN, clé : cardId, donc une seule fois).
+     * Rejoint la transaction de l'appelant (qui tient le verrou de la carte). Renvoie le montant remboursé.
+     */
+    @Transactional
+    public Money closePrepaid(UUID prepaidAccountId, UUID cardId, UUID refundAccountId) {
+        OptionalLong drained = accountClosure.drainAndClose(prepaidAccountId);
+        if (drained.isEmpty()) {
+            Account account = accountRepository.findById(prepaidAccountId).orElseThrow(AccountNotFoundException::new);
+            throw account.getStatus() == AccountStatus.CLOSED ? new CardClosedException() : new PendingHoldsException();
+        }
+        Money refund = Money.ofCents(drained.getAsLong());
+        if (refund.isPositive()) {
+            ledgerRepository.saveAndFlush(
+                    LedgerEntry.record(prepaidAccountId, LedgerEntryType.TRANSFER_OUT, refund, cardId, null));
+            ledgerRepository.saveAndFlush(
+                    LedgerEntry.record(refundAccountId, LedgerEntryType.TRANSFER_IN, refund, cardId, null));
+            if (accountRepository.credit(refundAccountId, refund.toCents()) != 1) {
+                throw new InvalidAccountException("Le compte de remboursement n'est pas un compte ouvert");
+            }
+        }
+        return refund;
+    }
+
+    /** Raison d'une recharge refusée par l'UPDATE conditionnel (lue après coup, seulement pour l'erreur). */
+    private RuntimeException topUpRefusal(UUID prepaidAccountId, Money amount) {
+        Account account = accountRepository.findById(prepaidAccountId).orElseThrow(AccountNotFoundException::new);
+        if (account.getStatus() == AccountStatus.CLOSED) {
+            return new CardClosedException();
+        }
+        Money total = account.getAvailable().plus(account.getHeld());
+        return new KycCeilingExceededException("Recharge de " + amount + " MAD refusée : le solde (" + total
+                + " MAD) dépasserait le plafond " + account.getKycLevel() + " de " + account.getMaxBalance() + " MAD");
     }
 
     /**

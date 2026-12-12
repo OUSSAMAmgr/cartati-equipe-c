@@ -80,7 +80,7 @@ racine de ce dépôt + contexte nommé `socle` pour compiler `cartati-commons` s
   (`PostgresIntegrationTest`) ; requêtes authentifiées par `jwt()` de spring-security-test.
 - Image : `docker build -f issuer-service/Dockerfile --build-context socle=../cartati-socle -t cartati/issuer-service .`
 
-### API de gestion (L05, hors contrat `issuer.yaml` pour l'instant)
+### API de gestion (L05, L12, hors contrat `issuer.yaml` pour l'instant)
 Montants et plafonds en **centimes**. Back-office = rôles ADMIN ou AGENT ; un CLIENT n'accède qu'à ses propres
 porteur, comptes et cartes (ressource d'un autre porteur : 404, pas d'énumération).
 
@@ -94,6 +94,29 @@ porteur, comptes et cartes (ressource d'un autre porteur : 404, pas d'énumérat
 | `GET /api/issuer/cards/{id}` · `GET /api/issuer/accounts/{id}/cards` | back-office, CLIENT | Cartes (PAN masqué) |
 | `POST /api/issuer/cards/{id}/block` · `.../unblock` | back-office, CLIENT | `TEMPORARY` déblocable ; `LOST`/`STOLEN` définitif (409 `OPPOSITION_DEFINITIVE`) |
 | `PUT /api/issuer/cards/{id}/limits` | back-office, CLIENT | Plafonds jour/mois (422 `PLAFONDS_INVALIDES`) |
+| `POST /api/issuer/cards/prepaid` | back-office | Émet une prépayée sur un compte `PREPAID` neuf (KYC `BASIC` par défaut) |
+| `POST /api/issuer/cards/{id}/topups` | back-office, CLIENT | Recharge idempotente sur `topupId` (espèces : back-office ; sinon `sourceAccountId`) |
+| `PUT /api/issuer/accounts/{id}/kyc` | back-office | Niveau KYC du compte prépayé (`BASIC`, `VERIFIED`, `FULL`) |
+| `POST /api/issuer/cards/{id}/close` | back-office, CLIENT | Clôture d'une prépayée, solde viré sur un compte courant (idempotent) |
+
+### Carte prépayée (L12)
+- Une prépayée a **son propre compte** (`account_type = PREPAID`) : la provision d'une autorisation est le même
+  UPDATE conditionnel que pour une classique (`available >= montant`), donc **jamais de découvert**.
+- **Plafond KYC** (`cartati.issuer.prepaid`, centimes) : `BASIC` 2 000 MAD, `VERIFIED` 10 000 MAD, `FULL` 50 000 MAD,
+  sur le solde total (disponible + provisions). Contrôlé dans l'UPDATE de recharge lui-même
+  (`available + held + :montant <= max_balance`) → 422 `PLAFOND_KYC_DEPASSE`. Pas de CHECK en base : un
+  remboursement commerçant doit pouvoir créditer la carte au-delà du plafond.
+- **Recharge** : en espèces (back-office) ou depuis un compte courant ouvert du même porteur (client : obligatoire,
+  sinon 422 `COMPTE_INVALIDE`). Mouvements `TOPUP` (prépayée) et `TRANSFER_OUT` (source), clé `topupId` ; 201 puis
+  200 + `Idempotent-Replayed`. La prépayée est créditée avant le débit de la source (même ordre de verrouillage que
+  la clôture : pas d'interblocage) ; solde source insuffisant → 422 `SOLDE_INSUFFISANT`, tout est annulé.
+- **Recharge et paiement simultanés** : deux UPDATE atomiques sur la même ligne, PostgreSQL les applique l'un après
+  l'autre ; le solde final égale recharges − provisions du ledger (`PrepaidConcurrencyIntegrationTest`).
+- **Clôture** : carte verrouillée, puis une seule instruction vide le solde et passe le compte `CLOSED` si aucune
+  provision n'est en cours (sinon 409 `PROVISIONS_EN_COURS`) ; le montant est viré (`TRANSFER_OUT`/`TRANSFER_IN`,
+  clé = id de la carte) sur le compte courant choisi (`refundAccountId`) ou le plus ancien. Possible sur une carte
+  volée. Une carte close : autorisation `CARTE_BLOQUEE`, toute autre opération 409 `CARTE_CLOSE`.
+- Un versement guichet sur un compte prépayé est refusé (422 `COMPTE_INVALIDE`) : il contournerait le plafond KYC.
 
 ### Autorisation (contrat `issuer.yaml`, appelant : le switch avec un jeton de service)
 - `POST /api/issuer/authorizations` : décision idempotente sur `transactionId` ; un refus est un 200

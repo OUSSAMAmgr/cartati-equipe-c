@@ -1,6 +1,6 @@
 package com.cartati.issuer.domain;
 
-/** Produit carte. PREPAID et VIRTUAL arrivent au lot L12. */
+/** Produit carte : CLASSIC (débit du compte courant), PREPAID (son propre solde rechargeable). */
 public enum CardType {
-    CLASSIC
+    CLASSIC, PREPAID
 }

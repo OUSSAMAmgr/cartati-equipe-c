@@ -23,8 +23,10 @@ public class CardholderMapper {
     }
 
     public AccountResponse toResponse(Account account) {
-        return new AccountResponse(account.getId(), account.getCardholderId(), account.getCurrency(),
-                account.getAvailable().toCents(), account.getHeld().toCents(), account.getCreatedAt());
+        return new AccountResponse(account.getId(), account.getCardholderId(), account.getType(),
+                account.getStatus(), account.getCurrency(), account.getAvailable().toCents(),
+                account.getHeld().toCents(), account.getKycLevel(),
+                account.getMaxBalance() == null ? null : account.getMaxBalance().toCents(), account.getCreatedAt());
     }
 
     public LedgerEntryResponse toResponse(LedgerEntry entry) {
