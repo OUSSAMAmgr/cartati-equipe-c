@@ -128,6 +128,23 @@ porteur, comptes et cartes (ressource d'un autre porteur : 404, pas d'énumérat
 - Les deux clés (32 octets base64, `openssl rand -base64 32`) sont **obligatoires** : sans elles le service
   refuse de démarrer. Dans l'environnement commun : `cartati-socle/infra/.env`.
 
+### Reversal (`POST /api/issuer/reversals` et topic `payment.reversal`, rôle SERVICE)
+Même traitement par les deux voies (`ReversalService`), sous le verrou du `transactionId` :
+
+| État de l'autorisation | Effet | `result` / `status` |
+|---|---|---|
+| AUTORISEE | ledger RELEASE (unique par transaction) + `UPDATE ... held >= :amt` | `RELEASED` / ANNULEE |
+| EN_ATTENTE (OTP jamais saisi) | annulée, rien de provisionné ; l'OTP ne peut plus autoriser | `NOTHING_TO_RELEASE` / ANNULEE |
+| REFUSEE | rien | `NOTHING_TO_RELEASE` / REFUSEE |
+| ANNULEE (doublon) | rien | `ALREADY_REVERSED` / ANNULEE |
+| inconnue | pierre tombale : l'autorisation qui arrive ensuite est REFUSEE `BANQUE_INDISPONIBLE` sans débit | `TOMBSTONED` / ANNULEE |
+| CAPTUREE, REMBOURSEE | 409 `TRANSITION_INTERDITE` (Kafka : DLT) | – |
+
+Chaque issue, doublon compris, publie l'accusé `PaymentStatusChanged` (`source: ISSUER`, `reversalResult`) sur
+`payment.status`, dans la transaction du reversal. Kafka : idempotent par `eventId` (`processed_events`) ; seuls
+les messages dont `issuerId` = `cartati.issuer.issuer-id` (`BANK_C`) sont traités ; message illisible → DLT.
+Test de course autorisation/reversal simultanés : `ReversalConcurrencyIntegrationTest`.
+
 ### Kafka (contrat `events.yaml`)
 - Outbox transactionnelle et consommateurs idempotents de `cartati-commons` (tables `outbox_events`,
   `processed_events`, migration V5) ; topics `payment.reversal` et `payment.status` déclarés avec leur `.DLT`.
