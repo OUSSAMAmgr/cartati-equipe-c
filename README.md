@@ -86,6 +86,19 @@ porteur, comptes et cartes (ressource d'un autre porteur : 404, pas d'énumérat
 - Concurrence : verrou PostgreSQL par `transactionId` (`pg_advisory_xact_lock`) pour les doublons, carte
   verrouillée (`SELECT ... FOR UPDATE`) pendant la décision pour le cumul des plafonds.
 
+### OTP 3D Secure simplifié (canal `ECOMMERCE`)
+- L'autorisation contrôle la carte (données, blocage, expiration, plafonds) puis répond `EN_ATTENTE`
+  `OTP_REQUIRED` (`otpExpiresAt`, `otpAttemptsLeft`) **sans provision** ; le code part dans la boîte SMS simulée.
+- `POST /api/issuer/otp/verify` (SERVICE) : bon code → provision (`AUTORISEE` ou `REFUSEE`, ex.
+  `SOLDE_INSUFFISANT`) ; mauvais code → `EN_ATTENTE` avec les essais restants, `REFUSEE` `OTP_INVALIDE` au
+  3e échec ou après expiration. Une transaction décidée rejoue sa décision (`Idempotent-Replayed`).
+- `POST /api/issuer/otp/challenge` (SERVICE) : nouveau code et nouvelle durée de vie, l'ancien est invalidé,
+  les essais **ne sont pas rendus** (3 au total). 409 `OTP_NON_ATTENDU` hors autorisation en attente d'OTP.
+- Code : 6 chiffres `SecureRandom`, stocké en HMAC-SHA256 lié au `transactionId` (`PAN_HMAC_KEY`), TTL 5 min
+  (`cartati.issuer.otp.ttl`, `max-attempts`). Jamais journalisé.
+- `GET /api/issuer/notifications` (CLIENT, `no-store`) : SMS du porteur connecté, du plus récent au plus ancien
+  (seul endroit où l'OTP apparaît en clair).
+
 ### Protection du PAN
 - PAN = BIN de la banque (`ISSUER_BIN`, défaut **453210**) + 9 chiffres aléatoires (`SecureRandom`) + clé de Luhn.
 - En base : `pan_encrypted` (AES-256-GCM, IV aléatoire, `PAN_ENCRYPTION_KEY`), `pan_hash` (HMAC-SHA256,
