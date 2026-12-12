@@ -92,6 +92,13 @@
             <artifactId>junit-jupiter</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <!-- Test de contrat : requêtes du switch et réponses de l'émetteur validées contre issuer.yaml
+                 (spec épinglée, target/contracts/) -->
+            <groupId>com.atlassian.oai</groupId>
+            <artifactId>swagger-request-validator-mockmvc</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
