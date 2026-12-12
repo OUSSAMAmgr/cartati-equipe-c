@@ -5,6 +5,11 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import jakarta.persistence.LockModeType;
 
 import com.cartati.issuer.domain.Card;
 
@@ -16,4 +21,18 @@ public interface CardRepository extends JpaRepository<Card, UUID> {
     boolean existsByPanHash(String panHash);
 
     List<Card> findByAccountIdOrderByCreatedAt(UUID accountId);
+
+    /**
+     * Carte verrouillée (SELECT ... FOR UPDATE) jusqu'à la fin de la transaction : les autorisations d'une même
+     * carte sont décidées l'une après l'autre, donc le calcul des plafonds consommés ne peut pas être doublé
+     * par une autorisation concurrente, et un blocage simultané est vu.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM Card c WHERE c.id = :id")
+    Optional<Card> findByIdForUpdate(@Param("id") UUID id);
+
+    /** Même verrou, la carte étant désignée par l'empreinte de son PAN (autorisation). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM Card c WHERE c.panHash = :panHash")
+    Optional<Card> findByPanHashForUpdate(@Param("panHash") String panHash);
 }

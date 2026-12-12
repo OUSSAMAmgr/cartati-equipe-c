@@ -74,6 +74,18 @@ porteur, comptes et cartes (ressource d'un autre porteur : 404, pas d'énumérat
 | `POST /api/issuer/cards/{id}/block` · `.../unblock` | back-office, CLIENT | `TEMPORARY` déblocable ; `LOST`/`STOLEN` définitif (409 `OPPOSITION_DEFINITIVE`) |
 | `PUT /api/issuer/cards/{id}/limits` | back-office, CLIENT | Plafonds jour/mois (422 `PLAFONDS_INVALIDES`) |
 
+### Autorisation (contrat `issuer.yaml`, appelant : le switch avec un jeton de service)
+- `POST /api/issuer/authorizations` : décision idempotente sur `transactionId` ; un refus est un 200
+  `status: REFUSEE` + `refusalCode`. Rejeu de la même demande : même corps + `Idempotent-Replayed: true` ;
+  même `transactionId` pour une autre demande : 409 `IDEMPOTENCY_CONFLICT`. `GET .../{transactionId}` : dernier état.
+- Ordre des contrôles : pierre tombale (reversal déjà reçu → `BANQUE_INDISPONIBLE`, sans débit), carte connue
+  (404 `CARTE_INCONNUE`), données de carte (CVV, expiration ≠ carte → `FRAUDE_SUSPECTEE`), `CARTE_BLOQUEE`,
+  `CARTE_EXPIREE`, `PLAFOND_DEPASSE` (cumul du jour et du mois UTC), puis provision.
+- Provision : `UPDATE accounts SET available = available - :amt, held = held + :amt WHERE id = :id AND
+  available >= :amt` (0 ligne = `SOLDE_INSUFFISANT`) + mouvement `HOLD` au ledger, dans la même transaction.
+- Concurrence : verrou PostgreSQL par `transactionId` (`pg_advisory_xact_lock`) pour les doublons, carte
+  verrouillée (`SELECT ... FOR UPDATE`) pendant la décision pour le cumul des plafonds.
+
 ### Protection du PAN
 - PAN = BIN de la banque (`ISSUER_BIN`, défaut **453210**) + 9 chiffres aléatoires (`SecureRandom`) + clé de Luhn.
 - En base : `pan_encrypted` (AES-256-GCM, IV aléatoire, `PAN_ENCRYPTION_KEY`), `pan_hash` (HMAC-SHA256,
