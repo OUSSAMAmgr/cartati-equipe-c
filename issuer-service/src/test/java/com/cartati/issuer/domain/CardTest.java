@@ -1,0 +1,88 @@
+package com.cartati.issuer.domain;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Instant;
+import java.time.YearMonth;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+
+import com.cartati.commons.money.Money;
+import com.cartati.issuer.exception.DefinitiveOppositionException;
+import com.cartati.issuer.exception.InvalidLimitsException;
+
+class CardTest {
+
+    private static final Money MAX_DAILY = Money.ofCents(2_000_000);
+    private static final Money MAX_MONTHLY = Money.ofCents(5_000_000);
+
+    private static Card card() {
+        return Card.issueClassic(UUID.randomUUID(), UUID.randomUUID(),
+                new Card.ProtectedPan(new byte[] {1, 2, 3}, "h".repeat(64), "453210******7897", "c".repeat(64)),
+                YearMonth.of(2029, 12), Money.ofCents(500_000), Money.ofCents(2_000_000));
+    }
+
+    @Test
+    void a_new_card_is_active_with_its_limits() {
+        Card card = card();
+        assertThat(card.getStatus()).isEqualTo(CardStatus.ACTIVE);
+        assertThat(card.getType()).isEqualTo(CardType.CLASSIC);
+        assertThat(card.getDailyLimit()).isEqualTo(Money.ofCents(500_000));
+        assertThat(card.toString()).doesNotContain("hhhh").contains("453210******7897");
+    }
+
+    @Test
+    void a_temporary_block_can_be_lifted() {
+        Card card = card();
+        card.block(BlockReason.TEMPORARY, Instant.now());
+        assertThat(card.isBlocked()).isTrue();
+
+        card.unblock();
+        assertThat(card.getStatus()).isEqualTo(CardStatus.ACTIVE);
+        assertThat(card.getBlockReason()).isNull();
+    }
+
+    @Test
+    void a_stolen_card_can_never_be_unblocked() {
+        Card card = card();
+        card.block(BlockReason.STOLEN, Instant.now());
+
+        assertThatThrownBy(card::unblock).isInstanceOf(DefinitiveOppositionException.class);
+        assertThat(card.isBlocked()).isTrue();
+    }
+
+    @Test
+    void opposition_replaces_a_temporary_block_but_never_the_reverse() {
+        Card card = card();
+        card.block(BlockReason.TEMPORARY, Instant.now());
+        card.block(BlockReason.LOST, Instant.now());
+        assertThat(card.getBlockReason()).isEqualTo(BlockReason.LOST);
+
+        card.block(BlockReason.TEMPORARY, Instant.now());
+        assertThat(card.getBlockReason()).isEqualTo(BlockReason.LOST);
+    }
+
+    @Test
+    void limits_must_be_positive_daily_not_above_monthly_and_within_bank_maximums() {
+        Card card = card();
+        assertThatThrownBy(() -> card.changeLimits(Money.ofCents(300_000), Money.ofCents(200_000), MAX_DAILY,
+                MAX_MONTHLY)).isInstanceOf(InvalidLimitsException.class);
+        assertThatThrownBy(() -> card.changeLimits(Money.ZERO, Money.ofCents(200_000), MAX_DAILY, MAX_MONTHLY))
+                .isInstanceOf(InvalidLimitsException.class);
+        assertThatThrownBy(() -> card.changeLimits(Money.ofCents(2_000_001), Money.ofCents(5_000_000), MAX_DAILY,
+                MAX_MONTHLY)).isInstanceOf(InvalidLimitsException.class);
+
+        card.changeLimits(Money.ofCents(100_000), Money.ofCents(300_000), MAX_DAILY, MAX_MONTHLY);
+        assertThat(card.getDailyLimit()).isEqualTo(Money.ofCents(100_000));
+        assertThat(card.getMonthlyLimit()).isEqualTo(Money.ofCents(300_000));
+    }
+
+    @Test
+    void a_card_is_valid_until_the_end_of_its_expiry_month() {
+        Card card = card();
+        assertThat(card.isExpiredAt(YearMonth.of(2029, 12))).isFalse();
+        assertThat(card.isExpiredAt(YearMonth.of(2030, 1))).isTrue();
+    }
+}
