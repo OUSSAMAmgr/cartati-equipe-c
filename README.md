@@ -15,7 +15,7 @@ Ports : issuer-service 8085
 
 ## Contrats d'API (épinglés)
 Les contrats vivent uniquement dans `cartati-socle/contracts/` ; ce dépôt n'en garde **aucune copie**.
-La version utilisée est épinglée dans `contracts.version` (actuellement `contracts-v1.0.0`).
+La version utilisée est épinglée dans `contracts.version` (actuellement `contracts-v1.1.0`).
 ```bash
 scripts/fetch-contracts.sh            # copie les specs du tag épinglé dans target/contracts/ (non versionné)
 scripts/fetch-contracts.sh contracts-v1.1.0   # essayer une autre version avant de changer l'épinglage
@@ -23,6 +23,26 @@ scripts/fetch-contracts.sh contracts-v1.1.0   # essayer une autre version avant 
 - Source : `../cartati-socle` (ou `CARTATI_SOCLE_DIR`) ; en CI, `CARTATI_SOCLE_GIT` (URL du dépôt).
 - Ce dépôt **fournit** `issuer.yaml` et **consomme** `token.yaml` (provisioning du portefeuille).
 - Changer un contrat = Pull Request sur `cartati-socle` + nouveau tag, puis mise à jour de `contracts.version`.
+- `mvn verify` (lancé à la racine) récupère lui-même les specs du tag épinglé (profil Maven `fetch-contracts`,
+  `-Dcontracts.fetch.skip=true` pour s'en passer).
+
+### Tests de contrat (`issuer-service/src/test/java/.../contract/`)
+- `IssuerContractTest` : requêtes du switch et réponses de l'émetteur (décision, rejeu, 409, 404 `CARTE_INCONNUE`,
+  refus, OTP, boîte SMS) validées contre `issuer.yaml` ; le switch (équipe B) valide ses requêtes et ses stubs
+  contre la même spec, ce qui ferme la boucle fournisseur / consommateur.
+- Un écart (champ renommé, type changé, statut HTTP non documenté, valeur hors enum) fait échouer le build :
+  le code ne peut pas s'éloigner du contrat sans que le contrat change d'abord (PR sur cartati-socle + tag).
+
+## CI/CD (`.github/workflows/ci.yml`)
+| Job | Quand | Rôle |
+|---|---|---|
+| `build` | toujours | `mvn verify` : unitaires, Testcontainers, tests de contrat sur la spec épinglée |
+| `contracts-pin` | toujours | si `contracts.version` change : `openapi-diff` entre l'ancien et le nouveau tag sur `issuer.yaml` et `token.yaml`, bloquant sans version majeure (`check-compat.sh` du socle) |
+| `image` | push | `ghcr.io/<owner>/issuer-service:<sha>` + `develop` ou `latest` (contexte `socle` = clone de cartati-socle) |
+| `deploy` | push `main` | `repository_dispatch` « deploy » vers cartati-socle (`equipe-c`, tag = SHA) ; le socle déploie en SSH avec retour arrière |
+
+Variable `SOCLE_REPOSITORY` (défaut `<owner>/cartati-socle`) ; secrets `SOCLE_READ_TOKEN`, `PACKAGES_TOKEN`
+(lecture de `cartati-commons` sur GitHub Packages), `SOCLE_DISPATCH_TOKEN` (sans lui, pas de déploiement).
 
 ## Environnement local (`infra/docker-compose.local.yml`)
 Lance uniquement les dépendances propres à l'équipe ; **suppose le socle démarré**
