@@ -20,7 +20,8 @@
     <description>Services de l'équipe C (l'émetteur décide d'accepter ou refuser et réconcilie le fichier de compensation). Le socle (gateway, discovery, utilisateurs) est dans cartati-socle.</description>
 
     <modules>
-        <!-- Ajoutés au fil des lots : - `issuer-service` : porteurs, comptes, cartes (classique, prépayée, virtuelle), décision d'autorisation, OTP, réconciliation -->
+        <!-- issuer-service : porteurs, comptes, cartes (classique, prépayée, virtuelle), décision d'autorisation, OTP, réconciliation -->
+        <module>issuer-service</module>
     </modules>
 
     <properties>
@@ -29,6 +30,8 @@
         <springdoc.version>2.6.0</springdoc.version>
         <!-- Bibliothèque commune publiée par cartati-socle (mvn install en local, GitHub Packages en CI) -->
         <cartati-commons.version>0.1.0-SNAPSHOT</cartati-commons.version>
+        <!-- Comme le socle : remplace la 1.19.8 de Spring Boot 3.3, refusée par Docker Engine 29 (API trop ancienne) -->
+        <testcontainers.version>1.21.4</testcontainers.version>
     </properties>
 
     <dependencyManagement>
