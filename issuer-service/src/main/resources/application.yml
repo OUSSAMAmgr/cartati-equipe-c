@@ -40,3 +40,19 @@ management:
 
 # Validation des JWT par cartati-commons : JWKS de user-service (CARTATI_SECURITY_JWT_JWKSETURI),
 # ou clé publique fixe (CARTATI_SECURITY_JWT_PUBLICKEY) pour travailler sans le socle.
+
+# Banque émettrice : BIN des PAN émis (clé de routage du switch), plafonds par défaut et maximaux (centimes).
+# Clés du PAN (base64, 32 octets : openssl rand -base64 32) : uniquement par variables d'environnement.
+# Absentes : le service refuse de démarrer (jamais de clé par défaut, un PAN chiffré avec une clé perdue est perdu).
+cartati:
+  issuer:
+    bin: ${ISSUER_BIN:453210}
+    card-validity-years: 3
+    limits:
+      default-daily: 500000
+      default-monthly: 2000000
+      max-daily: 2000000
+      max-monthly: 5000000
+    crypto:
+      pan-encryption-key: ${PAN_ENCRYPTION_KEY:}
+      pan-hmac-key: ${PAN_HMAC_KEY:}

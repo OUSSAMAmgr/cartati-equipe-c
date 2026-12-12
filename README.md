@@ -59,6 +59,29 @@ racine de ce dépôt + contexte nommé `socle` pour compiler `cartati-commons` s
   (`PostgresIntegrationTest`) ; requêtes authentifiées par `jwt()` de spring-security-test.
 - Image : `docker build -f issuer-service/Dockerfile --build-context socle=../cartati-socle -t cartati/issuer-service .`
 
+### API de gestion (L05, hors contrat `issuer.yaml` pour l'instant)
+Montants et plafonds en **centimes**. Back-office = rôles ADMIN ou AGENT ; un CLIENT n'accède qu'à ses propres
+porteur, comptes et cartes (ressource d'un autre porteur : 404, pas d'énumération).
+
+| Méthode et chemin | Rôles | Rôle métier |
+|---|---|---|
+| `POST /api/issuer/cardholders` | back-office | Ouvre la relation (porteur + compte courant MAD vide) ; 409 `PORTEUR_EXISTANT` |
+| `GET /api/issuer/cardholders/{id}` · `GET /api/issuer/cardholders/me` | back-office · CLIENT | Porteur et comptes |
+| `GET /api/issuer/accounts/{id}` · `GET /api/issuer/accounts/{id}/ledger` | back-office, CLIENT | Soldes (`available`, `held`) et mouvements |
+| `POST /api/issuer/accounts/{id}/deposits` | back-office | Versement idempotent sur `depositId` (201, rejeu 200 + `Idempotent-Replayed`) |
+| `POST /api/issuer/cards` | back-office | Émet une carte classique : **seule** réponse avec le PAN et le CVV (`no-store`) |
+| `GET /api/issuer/cards/{id}` · `GET /api/issuer/accounts/{id}/cards` | back-office, CLIENT | Cartes (PAN masqué) |
+| `POST /api/issuer/cards/{id}/block` · `.../unblock` | back-office, CLIENT | `TEMPORARY` déblocable ; `LOST`/`STOLEN` définitif (409 `OPPOSITION_DEFINITIVE`) |
+| `PUT /api/issuer/cards/{id}/limits` | back-office, CLIENT | Plafonds jour/mois (422 `PLAFONDS_INVALIDES`) |
+
+### Protection du PAN
+- PAN = BIN de la banque (`ISSUER_BIN`, défaut **453210**) + 9 chiffres aléatoires (`SecureRandom`) + clé de Luhn.
+- En base : `pan_encrypted` (AES-256-GCM, IV aléatoire, `PAN_ENCRYPTION_KEY`), `pan_hash` (HMAC-SHA256,
+  `PAN_HMAC_KEY`, index unique pour retrouver la carte lors d'une autorisation), `masked_pan`. CVV : jamais
+  stocké, seulement HMAC(PAN, CVV).
+- Les deux clés (32 octets base64, `openssl rand -base64 32`) sont **obligatoires** : sans elles le service
+  refuse de démarrer. Dans l'environnement commun : `cartati-socle/infra/.env`.
+
 ### JWT sans le socle complet
 Le service valide les JWT de user-service (cartati-commons) en lisant son JWKS
 (`CARTATI_SECURITY_JWT_JWKSETURI`, défaut `http://localhost:8080/.well-known/jwks.json` via la gateway).

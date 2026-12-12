@@ -2,3 +2,10 @@
 eureka:
   client:
     enabled: false
+
+# Clés de TEST uniquement (32 octets en base64), jamais utilisées ailleurs
+cartati:
+  issuer:
+    crypto:
+      pan-encryption-key: dGVzdC1rZXktYWVzLTI1Ni1jYXJ0YXRpLWlzc3VlciE=
+      pan-hmac-key: dGVzdC1rZXktaG1hYy0yNTYtY2FydGF0aS1pc3N1ZXIh
