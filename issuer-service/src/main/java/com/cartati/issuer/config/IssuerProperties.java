@@ -16,6 +16,7 @@ import com.cartati.issuer.domain.KycLevel;
  * @param crypto        clés de protection du PAN (variables d'environnement uniquement)
  * @param otp           3D Secure simplifié : durée de vie du code et nombre d'essais
  * @param prepaid       carte prépayée : plafond de solde par niveau KYC, en centimes
+ * @param virtualCard   carte virtuelle : durée de validité par défaut et maximale, montant maximum
  * @param issuerId      identifiant de la banque dans le switch (bin_ranges.issuer_id) : seuls les reversals
  *                      adressés à cet émetteur sont traités, et ses accusés le portent
  */
@@ -27,6 +28,7 @@ public record IssuerProperties(
         @DefaultValue Crypto crypto,
         @DefaultValue Otp otp,
         @DefaultValue Prepaid prepaid,
+        @DefaultValue VirtualCard virtualCard,
         @DefaultValue("BANK_C") String issuerId
 ) {
 
@@ -72,6 +74,17 @@ public record IssuerProperties(
                 case FULL -> fullCeiling;
             };
         }
+    }
+
+    /**
+     * Carte virtuelle temporaire : valable {@code defaultValidity} (4 h) si rien n'est demandé, au plus
+     * {@code maxValidity} (24 h) ; montant maximum cumulé au plus {@code maxAmount} (5 000 MAD).
+     */
+    public record VirtualCard(
+            @DefaultValue("PT4H") Duration defaultValidity,
+            @DefaultValue("PT24H") Duration maxValidity,
+            @DefaultValue("500000") long maxAmount
+    ) {
     }
 
     /** Défauts du contrat : OTP valable 5 minutes, 3 essais au total par transaction. */

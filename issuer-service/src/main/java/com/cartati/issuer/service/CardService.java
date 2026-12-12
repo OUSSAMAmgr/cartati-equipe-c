@@ -1,6 +1,8 @@
 package com.cartati.issuer.service;
 
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.UUID;
@@ -30,11 +32,13 @@ import com.cartati.issuer.dto.CardResponse;
 import com.cartati.issuer.dto.CloseCardRequest;
 import com.cartati.issuer.dto.IssueCardRequest;
 import com.cartati.issuer.dto.IssuePrepaidCardRequest;
+import com.cartati.issuer.dto.IssueVirtualCardRequest;
 import com.cartati.issuer.dto.IssuedCardResponse;
 import com.cartati.issuer.exception.AccountNotFoundException;
 import com.cartati.issuer.exception.CardNotFoundException;
 import com.cartati.issuer.exception.CardholderNotFoundException;
 import com.cartati.issuer.exception.InvalidAccountException;
+import com.cartati.issuer.exception.InvalidVirtualCardException;
 import com.cartati.issuer.mapper.CardMapper;
 import com.cartati.issuer.repository.AccountRepository;
 import com.cartati.issuer.repository.CardRepository;
@@ -42,7 +46,7 @@ import com.cartati.issuer.repository.CardholderRepository;
 import com.cartati.issuer.security.CurrentCaller;
 
 /**
- * Cycle de vie des cartes : émission (classique, prépayée), consultation, blocage/opposition, plafonds, clôture.
+ * Cycle de vie des cartes : émission (classique, prépayée, virtuelle), consultation, blocage/opposition, plafonds, clôture.
  * Le PAN clair n'existe qu'en mémoire pendant l'émission ; il est chiffré, hashé et masqué avant toute
  * persistance, et n'est JAMAIS journalisé (seulement la forme masquée).
  */
@@ -106,6 +110,38 @@ public class CardService {
         return issue(CardType.PREPAID, account, request.dailyLimit(), request.monthlyLimit());
     }
 
+    /**
+     * Virtuelle temporaire sur un compte courant du porteur (le client la crée lui-même depuis son application).
+     * Pas de solde propre : elle débite son compte de financement, dans la limite de son montant maximum cumulé.
+     */
+    @Transactional
+    public IssuedCardResponse issueVirtual(IssueVirtualCardRequest request) {
+        Account funding = cardholderService.accessibleAccount(request.fundingAccountId());
+        if (!funding.isOpenCurrentAccount()) {
+            throw new InvalidAccountException("Une carte virtuelle est financée par un compte courant ouvert");
+        }
+        IssuerProperties.VirtualCard rules = properties.virtualCard();
+        Duration validity = request.validityMinutes() != null ? Duration.ofMinutes(request.validityMinutes())
+                : rules.defaultValidity();
+        if (validity.compareTo(rules.maxValidity()) > 0) {
+            throw new InvalidVirtualCardException("Durée de validité au plus " + rules.maxValidity().toHours() + " h");
+        }
+        Money maxAmount = Money.ofCents(request.maxAmount());
+        if (maxAmount.isGreaterThan(Money.ofCents(rules.maxAmount()))) {
+            throw new InvalidVirtualCardException("Montant maximum au plus " + Money.ofCents(rules.maxAmount()) + " MAD");
+        }
+        String pan = uniquePan();
+        String cvv = panGenerator.newCvv();
+        Instant validUntil = clock.instant().plus(validity);
+        Card card = Card.issueVirtual(funding.getId(), funding.getCardholderId(), protect(pan, cvv), request.usage(),
+                validUntil, maxAmount, request.merchantId());
+        cardRepository.save(card);
+        log.info("Carte VIRTUAL {} ({}) émise sur le compte {} : {}, {} MAD max, jusqu'à {}{}", card.getId(),
+                card.getVirtualUsage(), funding.getId(), card.getMaskedPan(), maxAmount, card.getValidUntil(),
+                card.getAllowedMerchantId() == null ? "" : ", commerçant " + card.getAllowedMerchantId());
+        return new IssuedCardResponse(mapper.toResponse(card), pan, cvv);
+    }
+
     private IssuedCardResponse issue(CardType type, Account account, Long dailyLimit, Long monthlyLimit) {
         IssuerProperties.Limits limits = properties.limits();
         Money daily = Money.ofCents(dailyLimit != null ? dailyLimit : limits.defaultDaily());
@@ -127,7 +163,9 @@ public class CardService {
     }
 
     /**
-     * Clôture d'une prépayée : la carte passe CLOSED et son solde est viré sur un compte courant du porteur, dans
+     * Clôture d'une prépayée ou révocation d'une virtuelle (rien à rembourser : elle n'a pas de solde propre, et
+     * ses autorisations déjà accordées gardent leur provision sur le compte de financement).
+     * Prépayée : la carte passe CLOSED et son solde est viré sur un compte courant du porteur, dans
      * une transaction, la carte verrouillée (une autorisation simultanée voit la carte close après nous, ou pose
      * sa provision avant nous et la clôture est refusée avec PROVISIONS_EN_COURS). Idempotente : une carte déjà
      * close renvoie la même réponse.

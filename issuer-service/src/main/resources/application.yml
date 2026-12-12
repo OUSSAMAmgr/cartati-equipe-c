@@ -68,6 +68,11 @@ cartati:
       basic-ceiling: 200000
       verified-ceiling: 1000000
       full-ceiling: 5000000
+    # Carte virtuelle temporaire : validité par défaut et maximale, montant maximum cumulé (centimes)
+    virtual-card:
+      default-validity: PT4H
+      max-validity: PT24H
+      max-amount: 500000
     crypto:
       pan-encryption-key: ${PAN_ENCRYPTION_KEY:}
       pan-hmac-key: ${PAN_HMAC_KEY:}

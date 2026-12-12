@@ -6,8 +6,12 @@ import java.util.UUID;
 import com.cartati.issuer.domain.BlockReason;
 import com.cartati.issuer.domain.CardStatus;
 import com.cartati.issuer.domain.CardType;
+import com.cartati.issuer.domain.VirtualUsage;
 
-/** Vue d'une carte : PAN masqué uniquement. Plafonds en centimes. Le solde d'une prépayée est celui de son compte. */
+/**
+ * Vue d'une carte : PAN masqué uniquement. Plafonds en centimes. Le solde d'une prépayée est celui de son compte.
+ * {@code virtualUsage}, {@code validUntil}, {@code maxAmount}, {@code allowedMerchantId} : virtuelle seulement.
+ */
 public record CardResponse(
         UUID id,
         UUID accountId,
@@ -22,6 +26,10 @@ public record CardResponse(
         long dailyLimit,
         long monthlyLimit,
         Instant createdAt,
-        Instant closedAt
+        Instant closedAt,
+        VirtualUsage virtualUsage,
+        Instant validUntil,
+        Long maxAmount,
+        String allowedMerchantId
 ) {
 }
