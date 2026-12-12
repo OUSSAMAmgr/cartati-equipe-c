@@ -27,4 +27,10 @@ public final class TestJwt {
     public static RequestPostProcessor client(UUID userId) {
         return user(userId, "CLIENT");
     }
+
+    /** Jeton de service du switch (client credentials) : sujet non UUID, rôle SERVICE. */
+    public static RequestPostProcessor service() {
+        return jwt().jwt(j -> j.subject("switch-service"))
+                .authorities(new SimpleGrantedAuthority("ROLE_SERVICE"));
+    }
 }
