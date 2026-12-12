@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.UUID;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -21,7 +22,7 @@ import com.cartati.issuer.config.IssuerProperties;
  *   <li>CVV : jamais stocké (règle PCI DSS) ; son HMAC est lié au PAN, donc deux cartes au même CVV ont des
  *       empreintes différentes, et il n'y a que 1 000 CVV possibles : la clé est indispensable.</li>
  * </ul>
- * Préfixes {@code PAN|} et {@code CVV|} : une même clé, deux usages qui ne peuvent pas se confondre.
+ * Préfixes {@code PAN|}, {@code CVV|} et {@code OTP|} : une même clé, trois usages qui ne peuvent pas se confondre.
  */
 @Component
 public class CardDigests {
@@ -41,6 +42,14 @@ public class CardDigests {
 
     public String cvvHash(String pan, String cvv) {
         return hmac("CVV|" + pan + "|" + cvv);
+    }
+
+    /**
+     * Empreinte d'un OTP, liée à sa transaction : le même code pour deux paiements donne deux empreintes, et
+     * sans la clé les 10^6 codes possibles ne peuvent pas être essayés hors ligne.
+     */
+    public String otpHash(UUID transactionId, String otp) {
+        return hmac("OTP|" + transactionId + "|" + otp);
     }
 
     /** Comparaison à temps constant (pas d'information par la durée de la comparaison). */

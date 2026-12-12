@@ -53,6 +53,10 @@ cartati:
       default-monthly: 2000000
       max-daily: 2000000
       max-monthly: 5000000
+    # 3D Secure simplifié (paiement ECOMMERCE) : code à 6 chiffres hashé, durée de vie, essais au total
+    otp:
+      ttl: PT5M
+      max-attempts: 3
     crypto:
       pan-encryption-key: ${PAN_ENCRYPTION_KEY:}
       pan-hmac-key: ${PAN_HMAC_KEY:}

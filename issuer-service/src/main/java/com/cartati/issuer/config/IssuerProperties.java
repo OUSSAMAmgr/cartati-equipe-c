@@ -1,5 +1,7 @@
 package com.cartati.issuer.config;
 
+import java.time.Duration;
+
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -10,13 +12,15 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param cardValidityYears durée de validité d'une carte
  * @param limits        plafonds par défaut et maximaux, en centimes
  * @param crypto        clés de protection du PAN (variables d'environnement uniquement)
+ * @param otp           3D Secure simplifié : durée de vie du code et nombre d'essais
  */
 @ConfigurationProperties("cartati.issuer")
 public record IssuerProperties(
         @DefaultValue("453210") String bin,
         @DefaultValue("3") int cardValidityYears,
         @DefaultValue Limits limits,
-        @DefaultValue Crypto crypto
+        @DefaultValue Crypto crypto,
+        @DefaultValue Otp otp
 ) {
 
     public IssuerProperties {
@@ -41,6 +45,13 @@ public record IssuerProperties(
     public record Crypto(
             @DefaultValue("") String panEncryptionKey,
             @DefaultValue("") String panHmacKey
+    ) {
+    }
+
+    /** Défauts du contrat : OTP valable 5 minutes, 3 essais au total par transaction. */
+    public record Otp(
+            @DefaultValue("PT5M") Duration ttl,
+            @DefaultValue("3") int maxAttempts
     ) {
     }
 }
