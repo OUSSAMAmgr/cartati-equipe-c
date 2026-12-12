@@ -23,4 +23,15 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = "UPDATE accounts SET available = available + :amount WHERE id = :id", nativeQuery = true)
     int credit(@Param("id") UUID id, @Param("amount") long amount);
+
+    /**
+     * Pose d'une provision : le disponible baisse et la provision monte, SEULEMENT si le disponible suffit.
+     * Contrôle et écriture en une instruction sous le verrou de la ligne (pas de lire-vérifier-écrire) :
+     * deux autorisations simultanées ne peuvent pas dépenser le même argent.
+     * Renvoie 1 si la provision est posée, 0 si le solde est insuffisant.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE accounts SET available = available - :amount, held = held + :amount "
+            + "WHERE id = :id AND available >= :amount", nativeQuery = true)
+    int hold(@Param("id") UUID id, @Param("amount") long amount);
 }

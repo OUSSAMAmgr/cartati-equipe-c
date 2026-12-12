@@ -46,6 +46,20 @@ public class LedgerWriter {
         return entry;
     }
 
+    /**
+     * Provision d'une autorisation : UPDATE conditionnel du compte puis mouvement HOLD (clé : transactionId).
+     * Rejoint la transaction de l'appelant. Renvoie faux, sans rien écrire, si le disponible est insuffisant.
+     */
+    @Transactional
+    public boolean hold(UUID accountId, Money amount, UUID transactionId) {
+        if (accountRepository.hold(accountId, amount.toCents()) != 1) {
+            return false;
+        }
+        ledgerRepository.saveAndFlush(LedgerEntry.record(accountId, LedgerEntryType.HOLD, amount, transactionId,
+                transactionId));
+        return true;
+    }
+
     @Transactional(readOnly = true)
     public Optional<LedgerEntry> find(UUID operationId, LedgerEntryType type) {
         return ledgerRepository.findByOperationIdAndType(operationId, type);
