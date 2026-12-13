@@ -24,6 +24,7 @@ import com.cartati.issuer.exception.AccountNotFoundException;
 import com.cartati.issuer.exception.CardholderAlreadyExistsException;
 import com.cartati.issuer.mapper.CardholderMapper;
 import com.cartati.issuer.repository.AccountRepository;
+import com.cartati.issuer.repository.AuthorizationRepository;
 import com.cartati.issuer.repository.CardholderRepository;
 import com.cartati.issuer.repository.LedgerEntryRepository;
 import com.cartati.issuer.security.CurrentCaller;
@@ -38,6 +39,8 @@ class CardholderServiceTest {
     @Mock
     private LedgerEntryRepository ledgerRepository;
     @Mock
+    private AuthorizationRepository authorizationRepository;
+    @Mock
     private CurrentCaller caller;
 
     private CardholderService service;
@@ -45,7 +48,7 @@ class CardholderServiceTest {
     @BeforeEach
     void setUp() {
         service = new CardholderService(cardholderRepository, accountRepository, ledgerRepository,
-                new CardholderMapper(), caller);
+                authorizationRepository, new CardholderMapper(), caller);
     }
 
     @Test

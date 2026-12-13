@@ -22,6 +22,7 @@ import com.cartati.issuer.dto.DepositRequest;
 import com.cartati.issuer.dto.DepositResponse;
 import com.cartati.issuer.dto.KycRequest;
 import com.cartati.issuer.dto.LedgerEntryResponse;
+import com.cartati.issuer.dto.OperationResponse;
 import com.cartati.issuer.dto.PageResponse;
 import com.cartati.issuer.service.CardholderService;
 import com.cartati.issuer.service.DepositService;
@@ -75,6 +76,18 @@ public class AccountController {
         PageRequest pageable = PageRequest.of(Math.max(0, page), Math.clamp(size, 1, 100),
                 Sort.by(Sort.Direction.DESC, "createdAt"));
         return cardholderService.ledger(id, pageable);
+    }
+
+    @GetMapping("/{id}/operations")
+    @PreAuthorize("hasAnyRole('ADMIN', 'AGENT', 'CLIENT')")
+    @Operation(summary = "Opérations de paiement du compte (commerçant, statut, montants), de la plus récente à la "
+            + "plus ancienne")
+    public PageResponse<OperationResponse> operations(@PathVariable UUID id,
+                                                      @RequestParam(defaultValue = "0") int page,
+                                                      @RequestParam(defaultValue = "20") int size) {
+        PageRequest pageable = PageRequest.of(Math.max(0, page), Math.clamp(size, 1, 100),
+                Sort.by(Sort.Direction.DESC, "createdAt").and(Sort.by(Sort.Direction.DESC, "transactionId")));
+        return cardholderService.operations(id, pageable);
     }
 
     @PostMapping("/{id}/deposits")
