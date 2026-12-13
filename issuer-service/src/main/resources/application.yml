@@ -102,13 +102,35 @@ cartati:
       connect-timeout: PT1S
       read-timeout: PT10S
       chunk-size: 500
+    # Portefeuille (CFL-85) : provisioning chez le token-service (jeton de service). Défaut : Eureka ;
+    # local : TOKEN_SERVICE_URL=http://localhost:8084
+    token-service:
+      base-url: ${TOKEN_SERVICE_URL:lb://token-service}
+      connect-timeout: PT1S
+      read-timeout: PT3S
 
 # Téléchargement d'un fichier de compensation (GET, sans effet de bord) : 3 essais si le switch ne répond pas
 resilience4j:
   retry:
     instances:
+      # Provisioning idempotent (même carte, même appareil = même token) : un second essai ne crée rien de plus
+      token-service:
+        max-attempts: 2
+        wait-duration: 300ms
+        retry-exceptions:
+          - com.cartati.issuer.wallet.TokenServiceUnavailableException
       switch-clearing:
         max-attempts: 3
         wait-duration: 500ms
         retry-exceptions:
           - com.cartati.issuer.reconciliation.SwitchUnavailableException
+  circuitbreaker:
+    instances:
+      token-service:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+        record-exceptions:
+          - com.cartati.issuer.wallet.TokenServiceUnavailableException
