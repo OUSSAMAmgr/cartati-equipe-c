@@ -15,14 +15,15 @@ Ports : issuer-service 8085
 
 ## Contrats d'API (épinglés)
 Les contrats vivent uniquement dans `cartati-socle/contracts/` ; ce dépôt n'en garde **aucune copie**.
-La version utilisée est épinglée dans `contracts.version` (actuellement `contracts-v1.3.0`).
+La version utilisée est épinglée dans `contracts.version` (actuellement `contracts-v1.4.0`).
 ```bash
 scripts/fetch-contracts.sh            # copie les specs du tag épinglé dans target/contracts/ (non versionné)
 scripts/fetch-contracts.sh contracts-v1.1.0   # essayer une autre version avant de changer l'épinglage
 ```
 - Source : `../cartati-socle` (ou `CARTATI_SOCLE_DIR`) ; en CI, `CARTATI_SOCLE_GIT` (URL du dépôt).
-- Ce dépôt **fournit** `issuer.yaml` et **consomme** `token.yaml` (provisioning du portefeuille) ; il lit
-  `payment.reversal` et publie sur `payment.status` (`events.yaml`).
+- Ce dépôt **fournit** `issuer.yaml` et **consomme** `token.yaml` (provisioning du portefeuille) et `switch.yaml`
+  (téléchargement des fichiers de compensation) ; il lit `payment.reversal` et `clearing.file.ready`, et publie sur
+  `payment.status` (`events.yaml`).
 - Changer un contrat = Pull Request sur `cartati-socle` + nouveau tag, puis mise à jour de `contracts.version`.
 - `mvn verify` (lancé à la racine) récupère lui-même les specs du tag épinglé (profil Maven `fetch-contracts`,
   `-Dcontracts.fetch.skip=true` pour s'en passer).
@@ -211,10 +212,35 @@ d'une prépayée n'est pas contrôlé sur un remboursement. Tests : `RefundInteg
 
 ### Kafka (contrat `events.yaml`)
 - Outbox transactionnelle et consommateurs idempotents de `cartati-commons` (tables `outbox_events`,
-  `processed_events`, migration V5) ; topics `payment.reversal` et `payment.status` déclarés avec leur `.DLT`.
+  `processed_events`, migration V5) ; topics `payment.reversal`, `payment.status` et `clearing.file.ready` déclarés
+  avec leur `.DLT`.
 - Local : Kafka du socle (`localhost:9092`) ; Compose : `SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:19092`.
 - Tests : sans Kafka par défaut (relais coupé, consommateurs arrêtés) ; `KafkaIntegrationTest` démarre un vrai
   Kafka (Testcontainers, `apache/kafka:3.9.1`).
+
+### Réconciliation des fichiers de compensation (L14)
+- **Déclenchement** : annonce Kafka `clearing.file.ready` du switch (`ClearingFileListener`, seuls les fichiers
+  `issuerId = BANK_C`), ou console `POST /api/issuer/reconciliations {"fileId"}` (AGENT, ADMIN) si l'annonce s'est
+  perdue. **Une réconciliation par fichier** (`reconciliations.file_id` unique) : annonce en double ou demande
+  répétée → réconciliation rejouée (200 `Idempotent-Replayed`), même fichier en cours → 409
+  `RECONCILIATION_EN_COURS`.
+- **Téléchargement** chez le switch (`SwitchClearingClient`, jeton de service, `SWITCH_URL` défaut
+  `lb://switch-service`, timeouts 1 s / 10 s, Retry Resilience4j `switch-clearing` 3 essais : ce sont des GET) :
+  404 → `FICHIER_INCONNU` (Kafka : DLT direct) ; switch muet ou 5xx → 503 `SWITCH_INDISPONIBLE`, rien d'inscrit
+  (Kafka : reprises puis DLT).
+- **Contrôle avant tout rapprochement** (`ClearingFileFormat.check`) : empreinte SHA-256 = annonce, en-tête `H` =
+  annonce (fichier, émetteur, journée, rang, période), totaux `T` = lignes `D` = annonce, pas d'opération en double.
+  Sinon réconciliation inscrite **`INVALID_FILE`** avec le motif, rien rapproché. Fichier d'une autre banque : 422.
+- **Job Spring Batch** `reconciliationJob` (tables `BATCH_*` par Flyway V11) : `reconciliationLoadStep` (chunk :
+  lignes `D` du CSV → `reconciliation_lines`) puis `reconciliationCompareStep` (tasklet, SQL : jointure externe
+  complète avec les captures `authorizations.captured_at` et remboursements `refunds.created_at` de la période du
+  fichier → `reconciliation_discrepancies`, totaux, COMPLETED). Job en échec : tout est supprimé, 500
+  `RECONCILIATION_ECHOUEE`, la réconciliation peut être relancée.
+- **Écarts** : `MANQUANT_CHEZ_EMETTEUR` (ligne du fichier sans opération ici), `MANQUANT_DANS_FICHIER` (opération ici
+  absente du fichier), `MONTANT_DIFFERENT` (montants des deux côtés). Les dates des deux côtés sont celles de
+  l'émetteur (recopiées par le switch) : la coupure de la journée tombe au même instant.
+- **API** (AGENT, ADMIN) : `GET /api/issuer/reconciliations[?businessDate=]` (résumés),
+  `GET /api/issuer/reconciliations/{id}` (avec les écarts).
 
 ### JWT sans le socle complet
 Le service valide les JWT de user-service (cartati-commons) en lisant son JWKS
