@@ -25,10 +25,12 @@ import com.cartati.issuer.dto.IssueCardRequest;
 import com.cartati.issuer.dto.IssuePrepaidCardRequest;
 import com.cartati.issuer.dto.IssueVirtualCardRequest;
 import com.cartati.issuer.dto.IssuedCardResponse;
+import com.cartati.issuer.dto.RevealedCardResponse;
 import com.cartati.issuer.dto.TopupRequest;
 import com.cartati.issuer.dto.TopupResponse;
 import com.cartati.issuer.dto.WalletProvisioningRequest;
 import com.cartati.issuer.dto.WalletTokenResponse;
+import com.cartati.issuer.service.CardRevealService;
 import com.cartati.issuer.service.CardService;
 import com.cartati.issuer.service.CardWalletService;
 import com.cartati.issuer.service.PrepaidService;
@@ -45,11 +47,14 @@ public class CardController {
     private final CardService cardService;
     private final PrepaidService prepaidService;
     private final CardWalletService walletService;
+    private final CardRevealService revealService;
 
-    public CardController(CardService cardService, PrepaidService prepaidService, CardWalletService walletService) {
+    public CardController(CardService cardService, PrepaidService prepaidService, CardWalletService walletService,
+                          CardRevealService revealService) {
         this.cardService = cardService;
         this.prepaidService = prepaidService;
         this.walletService = walletService;
+        this.revealService = revealService;
     }
 
     @PostMapping("/cards")
@@ -144,5 +149,12 @@ public class CardController {
     public ResponseEntity<WalletTokenResponse> addToWallet(@PathVariable UUID id,
                                                            @Valid @RequestBody WalletProvisioningRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(walletService.addToWallet(id, request.deviceId()));
+    }
+
+    @PostMapping("/cards/{id}/reveal")
+    @PreAuthorize("hasRole('CLIENT')")
+    @Operation(summary = "Afficher le PAN complet de sa carte (jeton de moins de 120 s : mot de passe ressaisi)")
+    public ResponseEntity<RevealedCardResponse> reveal(@PathVariable UUID id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(revealService.reveal(id));
     }
 }
