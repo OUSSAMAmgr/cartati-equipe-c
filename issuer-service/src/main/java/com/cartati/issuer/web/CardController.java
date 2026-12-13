@@ -27,7 +27,10 @@ import com.cartati.issuer.dto.IssueVirtualCardRequest;
 import com.cartati.issuer.dto.IssuedCardResponse;
 import com.cartati.issuer.dto.TopupRequest;
 import com.cartati.issuer.dto.TopupResponse;
+import com.cartati.issuer.dto.WalletProvisioningRequest;
+import com.cartati.issuer.dto.WalletTokenResponse;
 import com.cartati.issuer.service.CardService;
+import com.cartati.issuer.service.CardWalletService;
 import com.cartati.issuer.service.PrepaidService;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -41,10 +44,12 @@ public class CardController {
 
     private final CardService cardService;
     private final PrepaidService prepaidService;
+    private final CardWalletService walletService;
 
-    public CardController(CardService cardService, PrepaidService prepaidService) {
+    public CardController(CardService cardService, PrepaidService prepaidService, CardWalletService walletService) {
         this.cardService = cardService;
         this.prepaidService = prepaidService;
+        this.walletService = walletService;
     }
 
     @PostMapping("/cards")
@@ -130,5 +135,14 @@ public class CardController {
     @Operation(summary = "Modifier les plafonds jour/mois (centimes), dans les maximums de la banque")
     public CardResponse changeLimits(@PathVariable UUID id, @Valid @RequestBody CardLimitsRequest request) {
         return cardService.changeLimits(id, request);
+    }
+
+    @PostMapping("/cards/{id}/wallet")
+    @PreAuthorize("hasRole('CLIENT')")
+    @Operation(summary = "Ajouter sa carte active au portefeuille mobile (token du token-service) ; idempotent "
+            + "par carte et appareil")
+    public ResponseEntity<WalletTokenResponse> addToWallet(@PathVariable UUID id,
+                                                           @Valid @RequestBody WalletProvisioningRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(walletService.addToWallet(id, request.deviceId()));
     }
 }
