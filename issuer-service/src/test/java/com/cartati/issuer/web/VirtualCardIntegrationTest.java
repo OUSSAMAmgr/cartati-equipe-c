@@ -72,7 +72,7 @@ class VirtualCardIntegrationTest extends PostgresIntegrationTest {
         assertThat(issued.at("/card/maxAmount").asLong()).isEqualTo(20_000);
         assertThat(Instant.parse(issued.at("/card/validUntil").asText()))
                 .isCloseTo(Instant.now().plus(2, ChronoUnit.HOURS), within(1, ChronoUnit.MINUTES));
-        assertThat(issued.at("/card/allowedMerchantId").isNull()).isTrue();
+        assertThat(issued.at("/card/allowedMerchantId").isMissingNode()).isTrue();
     }
 
     @Test
