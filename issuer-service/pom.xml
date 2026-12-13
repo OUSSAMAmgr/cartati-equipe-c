@@ -46,6 +46,16 @@
             <artifactId>spring-kafka</artifactId>
         </dependency>
         <dependency>
+            <!-- Réconciliation (lot L14) : job Spring Batch, dépôt des jobs dans la base de l'émetteur (Flyway) -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-batch</artifactId>
+        </dependency>
+        <dependency>
+            <!-- Téléchargement des fichiers de compensation chez le switch : Retry (GET idempotent) -->
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-spring-boot3</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
         </dependency>
@@ -113,6 +123,13 @@
                  (spec épinglée, target/contracts/) -->
             <groupId>com.atlassian.oai</groupId>
             <artifactId>swagger-request-validator-mockmvc</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- Switch simulé (fichiers de compensation) dans les tests de la réconciliation -->
+            <groupId>org.wiremock</groupId>
+            <artifactId>wiremock-standalone</artifactId>
+            <version>${wiremock.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
