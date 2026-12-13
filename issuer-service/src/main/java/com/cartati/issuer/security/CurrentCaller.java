@@ -1,7 +1,12 @@
 package com.cartati.issuer.security;
 
+import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
 
 import com.cartati.commons.security.CartatiPrincipal;
@@ -23,6 +28,15 @@ public class CurrentCaller {
     public boolean isBackOffice() {
         CartatiPrincipal principal = require();
         return principal.hasRole(CartatiRoles.ADMIN) || principal.hasRole(CartatiRoles.AGENT);
+    }
+
+    /** Date d'émission (claim iat) du JWT de la requête, si présente. */
+    public Optional<Instant> tokenIssuedAt() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication instanceof JwtAuthenticationToken jwt) {
+            return Optional.ofNullable(jwt.getToken().getIssuedAt());
+        }
+        return Optional.empty();
     }
 
     /** UUID de l'utilisateur ; null pour un jeton de service. */
