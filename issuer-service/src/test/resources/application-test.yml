@@ -21,3 +21,10 @@ cartati:
     crypto:
       pan-encryption-key: dGVzdC1rZXktYWVzLTI1Ni1jYXJ0YXRpLWlzc3VlciE=
       pan-hmac-key: dGVzdC1rZXktaG1hYy0yNTYtY2FydGF0aS1pc3N1ZXIh
+
+# Reprises rapides du téléchargement des fichiers de compensation
+resilience4j:
+  retry:
+    instances:
+      switch-clearing:
+        wait-duration: 10ms

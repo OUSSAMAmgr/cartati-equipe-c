@@ -32,6 +32,8 @@
         <cartati-commons.version>0.1.0-SNAPSHOT</cartati-commons.version>
         <!-- Comme le socle : remplace la 1.19.8 de Spring Boot 3.3, refusée par Docker Engine 29 (API trop ancienne) -->
         <testcontainers.version>1.21.4</testcontainers.version>
+        <!-- Switch simulé dans les tests de la réconciliation (même version que l'équipe B) -->
+        <wiremock.version>3.9.2</wiremock.version>
         <!-- Tests de contrat : échanges validés contre les specs OpenAPI épinglées (target/contracts/) -->
         <swagger-request-validator.version>2.44.1</swagger-request-validator.version>
         <!-- true : ne pas relancer scripts/fetch-contracts.sh (contrats déjà dans target/contracts/) -->

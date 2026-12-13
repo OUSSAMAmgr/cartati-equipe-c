@@ -15,6 +15,9 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.kafka.KafkaContainer;
 
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+
 /**
  * Tests contre un vrai Kafka (même version que l'environnement commun) : relais de l'outbox actif, consommateurs
  * démarrés, topics créés. Contexte Spring distinct de celui des tests sans Kafka (propriétés différentes).
@@ -32,13 +35,22 @@ public abstract class KafkaIntegrationTest extends PostgresIntegrationTest {
 
     protected static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:3.9.1");
 
+    /**
+     * Switch simulé (fichiers de compensation). Déclaré ici et pas dans un seul test : tous les tests Kafka partagent
+     * ainsi UN contexte Spring, donc un seul consommateur du groupe issuer-service (un second contexte en cache se
+     * partagerait les partitions et lirait les messages des autres tests).
+     */
+    protected static final WireMockServer SWITCH = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+
     static {
         KAFKA.start();
+        SWITCH.start();
     }
 
     @DynamicPropertySource
     static void kafka(DynamicPropertyRegistry registry) {
         registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
+        registry.add("cartati.issuer.reconciliation.switch-base-url", SWITCH::baseUrl);
     }
 
     /** Messages d'un topic portant cette clé (transactionId), lus depuis le début, pendant au plus {@code wait}. */

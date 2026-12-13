@@ -18,6 +18,14 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  batch:
+    # Réconciliation (lot L14) : job lancé à l'annonce d'un fichier (Kafka) ou par la console, jamais au démarrage
+    job:
+      enabled: false
+    jdbc:
+      # Tables BATCH_* créées par Flyway (V11), comme le reste du schéma
+      initialize-schema: never
+      isolation-level-for-create: read-committed
   kafka:
     # Local : socle démarré (localhost:9092) ; Compose : SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:19092.
     # acks=all, idempotence, DLT et outbox : cartati-commons (CartatiKafkaAutoConfiguration)
@@ -76,3 +84,20 @@ cartati:
     crypto:
       pan-encryption-key: ${PAN_ENCRYPTION_KEY:}
       pan-hmac-key: ${PAN_HMAC_KEY:}
+    # Réconciliation (lot L14) : fichiers de compensation lus chez le switch (jeton de service). Défaut : Eureka ;
+    # local : SWITCH_URL=http://localhost:8083
+    reconciliation:
+      switch-base-url: ${SWITCH_URL:lb://switch-service}
+      connect-timeout: PT1S
+      read-timeout: PT10S
+      chunk-size: 500
+
+# Téléchargement d'un fichier de compensation (GET, sans effet de bord) : 3 essais si le switch ne répond pas
+resilience4j:
+  retry:
+    instances:
+      switch-clearing:
+        max-attempts: 3
+        wait-duration: 500ms
+        retry-exceptions:
+          - com.cartati.issuer.reconciliation.SwitchUnavailableException

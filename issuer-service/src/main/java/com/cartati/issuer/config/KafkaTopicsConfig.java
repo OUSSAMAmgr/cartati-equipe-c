@@ -15,6 +15,7 @@ public class KafkaTopicsConfig {
 
     @Bean
     public KafkaAdmin.NewTopics serviceTopics(CartatiTopics topics) {
-        return topics.declare(CartatiTopics.PAYMENT_REVERSAL, CartatiTopics.PAYMENT_STATUS);
+        return topics.declare(CartatiTopics.PAYMENT_REVERSAL, CartatiTopics.PAYMENT_STATUS,
+                CartatiTopics.CLEARING_FILE_READY);
     }
 }
