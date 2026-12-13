@@ -210,6 +210,13 @@ solde (`TRANSFER_IN` clé cardId) → `FUNDING_ACCOUNT`. Table `refunds` (V9) : 
 d'une prépayée n'est pas contrôlé sur un remboursement. Tests : `RefundIntegrationTest`,
 `RefundConcurrencyIntegrationTest` (10 remboursements partiels simultanés : jamais au-delà du capturé).
 
+### Traçage distribué (L16, config dans cartati-commons)
+L'émetteur continue la trace reçue du switch (`traceparent` W3C) : dans Jaeger (http://localhost:16686), la
+décision de C apparaît sous le paiement de A, recherche par tag `transactionId=<uuid>`. Les reversals reçus par
+Kafka sont aussi tracés (span consommateur, enfant de la publication de l'outbox du switch). Les logs portent
+`tx=<transactionId>` et `trace=<traceId>` (jamais masqués). Export par `MANAGEMENT_OTLP_TRACING_ENDPOINT`
+(Compose : `http://jaeger:4318/v1/traces`). Test : `AuthorizationTracingIntegrationTest`.
+
 ### Kafka (contrat `events.yaml`)
 - Outbox transactionnelle et consommateurs idempotents de `cartati-commons` (tables `outbox_events`,
   `processed_events`, migration V5) ; topics `payment.reversal`, `payment.status` et `clearing.file.ready` déclarés
