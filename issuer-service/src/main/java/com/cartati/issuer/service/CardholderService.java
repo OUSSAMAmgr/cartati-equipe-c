@@ -16,12 +16,14 @@ import com.cartati.issuer.dto.AccountResponse;
 import com.cartati.issuer.dto.CardholderResponse;
 import com.cartati.issuer.dto.CreateCardholderRequest;
 import com.cartati.issuer.dto.LedgerEntryResponse;
+import com.cartati.issuer.dto.OperationResponse;
 import com.cartati.issuer.dto.PageResponse;
 import com.cartati.issuer.exception.AccountNotFoundException;
 import com.cartati.issuer.exception.CardholderAlreadyExistsException;
 import com.cartati.issuer.exception.CardholderNotFoundException;
 import com.cartati.issuer.mapper.CardholderMapper;
 import com.cartati.issuer.repository.AccountRepository;
+import com.cartati.issuer.repository.AuthorizationRepository;
 import com.cartati.issuer.repository.CardholderRepository;
 import com.cartati.issuer.repository.LedgerEntryRepository;
 import com.cartati.issuer.security.CurrentCaller;
@@ -39,14 +41,17 @@ public class CardholderService {
     private final CardholderRepository cardholderRepository;
     private final AccountRepository accountRepository;
     private final LedgerEntryRepository ledgerRepository;
+    private final AuthorizationRepository authorizationRepository;
     private final CardholderMapper mapper;
     private final CurrentCaller caller;
 
     public CardholderService(CardholderRepository cardholderRepository, AccountRepository accountRepository,
-                             LedgerEntryRepository ledgerRepository, CardholderMapper mapper, CurrentCaller caller) {
+                             LedgerEntryRepository ledgerRepository, AuthorizationRepository authorizationRepository,
+                             CardholderMapper mapper, CurrentCaller caller) {
         this.cardholderRepository = cardholderRepository;
         this.accountRepository = accountRepository;
         this.ledgerRepository = ledgerRepository;
+        this.authorizationRepository = authorizationRepository;
         this.mapper = mapper;
         this.caller = caller;
     }
@@ -94,6 +99,12 @@ public class CardholderService {
     public PageResponse<LedgerEntryResponse> ledger(UUID accountId, Pageable pageable) {
         Account account = accessibleAccount(accountId);
         return PageResponse.of(ledgerRepository.findByAccountId(account.getId(), pageable), mapper::toResponse);
+    }
+
+    /** Opérations de paiement du compte (écran « Opérations » de l'app porteur), mêmes droits que le compte. */
+    public PageResponse<OperationResponse> operations(UUID accountId, Pageable pageable) {
+        Account account = accessibleAccount(accountId);
+        return PageResponse.of(authorizationRepository.findByAccountId(account.getId(), pageable), mapper::toOperation);
     }
 
     /** Le compte, s'il existe et si l'appelant y a droit ; sinon 404 COMPTE_INCONNU dans les deux cas. */
